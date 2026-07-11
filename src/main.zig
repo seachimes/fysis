@@ -17,4 +17,5 @@ test {
     _ = @import("hotspot.zig");
     _ = @import("ownership.zig");
     _ = @import("coupling.zig");
+    _ = @import("structure.zig");
 }
