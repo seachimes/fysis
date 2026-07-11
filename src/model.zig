@@ -1,0 +1,14 @@
+pub const FileChange = struct {
+    path: []const u8,
+    added: u32,
+    deleted: u32,
+};
+
+pub const Commit = struct {
+    hash: []const u8,
+    author_name: []const u8,
+    author_email: []const u8,
+    /// unix seconds (author time)
+    timestamp: i64,
+    changes: []const FileChange,
+};

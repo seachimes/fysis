@@ -10,3 +10,7 @@ pub fn main(init: std.process.Init) !void {
 test "sanity" {
     try std.testing.expect(true);
 }
+
+test {
+    _ = @import("parse.zig");
+}
