@@ -1,0 +1,197 @@
+const std = @import("std");
+const model = @import("model.zig");
+const Allocator = std.mem.Allocator;
+
+pub const silo_share_threshold: f64 = 0.75;
+pub const silo_min_changes: u32 = 3;
+
+pub const FileOwnership = struct {
+    path: []const u8,
+    /// 最大貢献者の author email
+    owner: []const u8,
+    owner_share: f64,
+    author_count: u32,
+    changes: u32,
+    is_silo: bool,
+};
+
+pub const AuthorFiles = struct {
+    author: []const u8,
+    owned_files: u32,
+};
+
+pub const OwnershipReport = struct {
+    files: []FileOwnership,
+    bus_factor: u32,
+    top_authors: []AuthorFiles,
+};
+
+pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport {
+    const FileAcc = struct {
+        authors: std.StringHashMap(u64),
+        changes: u32,
+    };
+    var files = std.StringHashMap(FileAcc).init(alloc);
+
+    for (commits) |c| {
+        for (c.changes) |ch| {
+            const gop = try files.getOrPut(ch.path);
+            if (!gop.found_existing) gop.value_ptr.* = .{
+                .authors = std.StringHashMap(u64).init(alloc),
+                .changes = 0,
+            };
+            gop.value_ptr.changes += 1;
+            const ag = try gop.value_ptr.authors.getOrPut(c.author_email);
+            if (!ag.found_existing) ag.value_ptr.* = 0;
+            ag.value_ptr.* += ch.added + 1;
+        }
+    }
+
+    var out: std.ArrayList(FileOwnership) = .empty;
+    var owner_files = std.StringHashMap(u32).init(alloc);
+
+    var it = files.iterator();
+    while (it.next()) |e| {
+        var total: u64 = 0;
+        var best: u64 = 0;
+        var best_author: []const u8 = "";
+        var count: u32 = 0;
+        var ait = e.value_ptr.authors.iterator();
+        while (ait.next()) |ae| {
+            total += ae.value_ptr.*;
+            count += 1;
+            if (ae.value_ptr.* > best) {
+                best = ae.value_ptr.*;
+                best_author = ae.key_ptr.*;
+            }
+        }
+        const share: f64 = if (total == 0)
+            0
+        else
+            @as(f64, @floatFromInt(best)) / @as(f64, @floatFromInt(total));
+        try out.append(alloc, .{
+            .path = e.key_ptr.*,
+            .owner = best_author,
+            .owner_share = share,
+            .author_count = count,
+            .changes = e.value_ptr.changes,
+            .is_silo = share >= silo_share_threshold and e.value_ptr.changes >= silo_min_changes,
+        });
+        const og = try owner_files.getOrPut(best_author);
+        if (!og.found_existing) og.value_ptr.* = 0;
+        og.value_ptr.* += 1;
+    }
+
+    std.mem.sort(FileOwnership, out.items, {}, struct {
+        fn desc(_: void, x: FileOwnership, y: FileOwnership) bool {
+            return x.changes > y.changes;
+        }
+    }.desc);
+
+    var authors: std.ArrayList(AuthorFiles) = .empty;
+    var oit = owner_files.iterator();
+    while (oit.next()) |e| {
+        try authors.append(alloc, .{ .author = e.key_ptr.*, .owned_files = e.value_ptr.* });
+    }
+    std.mem.sort(AuthorFiles, authors.items, {}, struct {
+        fn desc(_: void, x: AuthorFiles, y: AuthorFiles) bool {
+            return x.owned_files > y.owned_files;
+        }
+    }.desc);
+
+    const total_files = out.items.len;
+    var covered: usize = 0;
+    var bus: u32 = 0;
+    for (authors.items) |af| {
+        if (covered * 2 > total_files) break;
+        covered += af.owned_files;
+        bus += 1;
+    }
+
+    return .{
+        .files = try out.toOwnedSlice(alloc),
+        .bus_factor = bus,
+        .top_authors = try authors.toOwnedSlice(alloc),
+    };
+}
+
+// ---- tests ----
+
+fn mkCommit(a: Allocator, email: []const u8, path: []const u8, added: u32) !model.Commit {
+    const changes = try a.alloc(model.FileChange, 1);
+    changes[0] = .{ .path = path, .added = added, .deleted = 0 };
+    return .{
+        .hash = "h",
+        .author_name = email,
+        .author_email = email,
+        .timestamp = 0,
+        .changes = changes,
+    };
+}
+
+test "compute: owner and share from added lines" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // alice: 89+1=90重み, bob: 9+1=10重み → share 0.9
+    const commits = [_]model.Commit{
+        try mkCommit(a, "alice@x", "f.zig", 89),
+        try mkCommit(a, "bob@x", "f.zig", 9),
+    };
+    const rep = try compute(a, &commits);
+    try std.testing.expectEqual(@as(usize, 1), rep.files.len);
+    const f = rep.files[0];
+    try std.testing.expectEqualStrings("alice@x", f.owner);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.9), f.owner_share, 0.0001);
+    try std.testing.expectEqual(@as(u32, 2), f.author_count);
+    try std.testing.expectEqual(@as(u32, 2), f.changes);
+}
+
+test "compute: silo requires high share AND enough changes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // solo.zig: aliceのみ3回変更 → silo
+    // fresh.zig: aliceのみ1回変更 → 変更不足でsiloでない
+    // shared.zig: alice/bob半々3回ずつ → shareが低くsiloでない
+    var commits: std.ArrayList(model.Commit) = .empty;
+    try commits.appendSlice(a, &.{
+        try mkCommit(a, "alice@x", "solo.zig", 10),
+        try mkCommit(a, "alice@x", "solo.zig", 10),
+        try mkCommit(a, "alice@x", "solo.zig", 10),
+        try mkCommit(a, "alice@x", "fresh.zig", 10),
+        try mkCommit(a, "alice@x", "shared.zig", 10),
+        try mkCommit(a, "bob@x", "shared.zig", 10),
+        try mkCommit(a, "alice@x", "shared.zig", 10),
+        try mkCommit(a, "bob@x", "shared.zig", 10),
+        try mkCommit(a, "alice@x", "shared.zig", 10),
+        try mkCommit(a, "bob@x", "shared.zig", 10),
+    });
+    const rep = try compute(a, commits.items);
+    for (rep.files) |f| {
+        if (std.mem.eql(u8, f.path, "solo.zig")) try std.testing.expect(f.is_silo);
+        if (std.mem.eql(u8, f.path, "fresh.zig")) try std.testing.expect(!f.is_silo);
+        if (std.mem.eql(u8, f.path, "shared.zig")) try std.testing.expect(!f.is_silo);
+    }
+}
+
+test "compute: bus factor counts owners covering >50% of files" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // aliceが3ファイル、bobが1、carolが1の主オーナー → 5ファイルの過半数はalice1人 → bus factor 1
+    const commits = [_]model.Commit{
+        try mkCommit(a, "alice@x", "a1.zig", 10),
+        try mkCommit(a, "alice@x", "a2.zig", 10),
+        try mkCommit(a, "alice@x", "a3.zig", 10),
+        try mkCommit(a, "bob@x", "b1.zig", 10),
+        try mkCommit(a, "carol@x", "c1.zig", 10),
+    };
+    const rep = try compute(a, &commits);
+    try std.testing.expectEqual(@as(u32, 1), rep.bus_factor);
+    try std.testing.expectEqualStrings("alice@x", rep.top_authors[0].author);
+    try std.testing.expectEqual(@as(u32, 3), rep.top_authors[0].owned_files);
+}

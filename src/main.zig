@@ -15,4 +15,5 @@ test {
     _ = @import("parse.zig");
     _ = @import("git.zig");
     _ = @import("hotspot.zig");
+    _ = @import("ownership.zig");
 }
