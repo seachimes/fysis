@@ -1,9 +1,12 @@
 const std = @import("std");
 
-pub fn main() void {
-    std.debug.print("repo-insight v0.1.0\n", .{});
+pub fn main(init: std.process.Init) !void {
+    var buf: [256]u8 = undefined;
+    var w = std.Io.File.stdout().writer(init.io, &buf);
+    try w.interface.print("repo-insight 0.1.0\n", .{});
+    try w.interface.flush();
 }
 
-test "basic_import" {
-    _ = @import("std");
+test "sanity" {
+    try std.testing.expect(true);
 }
