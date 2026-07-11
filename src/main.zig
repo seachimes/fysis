@@ -19,4 +19,5 @@ test {
     _ = @import("coupling.zig");
     _ = @import("structure.zig");
     _ = @import("team.zig");
+    _ = @import("risk.zig");
 }

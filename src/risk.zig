@@ -1,0 +1,86 @@
+const std = @import("std");
+const hotspot = @import("hotspot.zig");
+const ownership = @import("ownership.zig");
+const structure = @import("structure.zig");
+const Allocator = std.mem.Allocator;
+
+pub const RiskEntry = struct {
+    path: []const u8,
+    /// 0..1 正規化済み
+    risk: f64,
+    hotspot_score: f64,
+    owner: []const u8,
+    owner_share: f64,
+    lines: u32,
+};
+
+pub fn compute(
+    alloc: Allocator,
+    hotspots: []const hotspot.Hotspot,
+    own: []const ownership.FileOwnership,
+    files: []const structure.FileInfo,
+) ![]RiskEntry {
+    var own_map = std.StringHashMap(ownership.FileOwnership).init(alloc);
+    for (own) |o| try own_map.put(o.path, o);
+    var lines_map = std.StringHashMap(u32).init(alloc);
+    for (files) |f| try lines_map.put(f.path, f.lines);
+
+    var max_score: f64 = 0;
+    for (hotspots) |h| {
+        if (lines_map.contains(h.path) and h.score > max_score) max_score = h.score;
+    }
+
+    var out: std.ArrayList(RiskEntry) = .empty;
+    for (hotspots) |h| {
+        const o = own_map.get(h.path) orelse continue;
+        const lines = lines_map.get(h.path) orelse continue; // 履歴のみのファイルは除外
+        const hot_norm: f64 = if (max_score == 0) 0 else h.score / max_score;
+        const size_norm = @min(1.0, @as(f64, @floatFromInt(lines)) / 1000.0);
+        try out.append(alloc, .{
+            .path = h.path,
+            .risk = hot_norm * (0.4 + 0.6 * o.owner_share) * (0.4 + 0.6 * size_norm),
+            .hotspot_score = h.score,
+            .owner = o.owner,
+            .owner_share = o.owner_share,
+            .lines = lines,
+        });
+    }
+    std.mem.sort(RiskEntry, out.items, {}, struct {
+        fn desc(_: void, x: RiskEntry, y: RiskEntry) bool {
+            return x.risk > y.risk;
+        }
+    }.desc);
+    return out.toOwnedSlice(alloc);
+}
+
+// ---- tests ----
+
+test "compute: hot+siloed+large outranks hot+shared+small; deleted files excluded" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const hotspots = [_]hotspot.Hotspot{
+        .{ .path = "big.zig", .score = 10, .changes = 10, .last_touch = 0 },
+        .{ .path = "small.zig", .score = 10, .changes = 10, .last_touch = 0 },
+        .{ .path = "gone.zig", .score = 99, .changes = 99, .last_touch = 0 },
+    };
+    const own = [_]ownership.FileOwnership{
+        .{ .path = "big.zig", .owner = "alice@x", .owner_share = 1.0, .author_count = 1, .changes = 10, .is_silo = true },
+        .{ .path = "small.zig", .owner = "bob@x", .owner_share = 0.5, .author_count = 2, .changes = 10, .is_silo = false },
+        .{ .path = "gone.zig", .owner = "alice@x", .owner_share = 1.0, .author_count = 1, .changes = 99, .is_silo = true },
+    };
+    const files = [_]structure.FileInfo{
+        .{ .path = "big.zig", .lines = 1000 },
+        .{ .path = "small.zig", .lines = 100 },
+        // gone.zig は作業ツリーにない
+    };
+    const risks = try compute(a, &hotspots, &own, &files);
+
+    try std.testing.expectEqual(@as(usize, 2), risks.len);
+    try std.testing.expectEqualStrings("big.zig", risks[0].path);
+    // big: 1.0 * (0.4+0.6*1.0) * (0.4+0.6*1.0) = 1.0
+    try std.testing.expectApproxEqAbs(@as(f64, 1.0), risks[0].risk, 0.0001);
+    // small: 1.0 * (0.4+0.6*0.5) * (0.4+0.6*0.1) = 0.7 * 0.46 = 0.322
+    try std.testing.expectApproxEqAbs(@as(f64, 0.322), risks[1].risk, 0.0001);
+}
