@@ -1,7 +1,7 @@
 .{
-    .name = .repo_insight,
+    .name = .fys,
     .version = "0.1.0",
     .minimum_zig_version = "0.16.0",
     .paths = .{""},
-    .fingerprint = 0x8ea055c19663e1c,
+    .fingerprint = 0x84ea8cb9cd518db7,
 }

@@ -10,7 +10,7 @@ const risk = @import("risk.zig");
 const report = @import("report.zig");
 
 const usage =
-    \\usage: repo-insight [repo_path] [options]
+    \\usage: fys [repo_path] [options]
     \\
     \\Extracts decision-grade insight from a git repository:
     \\risk ranking, hotspots, knowledge silos / bus factor,

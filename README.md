@@ -1,6 +1,11 @@
-# repo-insight
+# fys
 
 Static analysis CLI that extracts decision-grade insight from a git repository.
+
+The name is a clipped transliteration of φύσις (*physis*) — nature as it grows.
+A git history is a record of how a codebase actually grew; `fys` reads the
+growth rings: who owns what, where the hot growth plates are, and what that
+means for risk.
 
 ## What it reports
 
