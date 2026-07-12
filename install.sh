@@ -70,7 +70,8 @@ main() {
     download "$release_url/checksums.txt" "$tmp/checksums.txt"
 
     say "verifying checksum ..."
-    (cd "$tmp" && grep " $asset\$" checksums.txt | sha256_verify) ||
+    # tolerate "hash  name" and "hash  ./name" checksum line formats
+    (cd "$tmp" && sed 's| \./| |' checksums.txt | grep " $asset\$" | sha256_verify) ||
         err "checksum verification failed for $asset"
 
     tar -xzf "$tmp/$asset" -C "$tmp"

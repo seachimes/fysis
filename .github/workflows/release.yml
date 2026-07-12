@@ -30,7 +30,7 @@ jobs:
             tar -C zig-out/bin -czf "dist/fysis-$short.tar.gz" fysis
             rm -rf zig-out
           done
-          (cd dist && sha256sum ./*.tar.gz > checksums.txt)
+          (cd dist && sha256sum *.tar.gz > checksums.txt)
 
       - name: Create GitHub release
         env:
