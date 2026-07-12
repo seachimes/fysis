@@ -10,12 +10,12 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const exe = b.addExecutable(.{ .name = "fys", .root_module = mod });
+    const exe = b.addExecutable(.{ .name = "fysis", .root_module = mod });
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
     if (b.args) |args| run_cmd.addArgs(args);
-    b.step("run", "Run fys").dependOn(&run_cmd.step);
+    b.step("run", "Run fysis").dependOn(&run_cmd.step);
 
     const tests = b.addTest(.{ .root_module = mod });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);

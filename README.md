@@ -1,9 +1,9 @@
-# fys
+# fysis
 
 Static analysis CLI that extracts decision-grade insight from a git repository.
 
-The name is a clipped transliteration of φύσις (*physis*) — nature as it grows.
-A git history is a record of how a codebase actually grew; `fys` reads the
+The name is a Nordic transliteration of φύσις (*physis*) — nature as it grows.
+A git history is a record of how a codebase actually grew; `fysis` reads the
 growth rings: who owns what, where the hot growth plates are, and what that
 means for risk.
 
@@ -19,13 +19,13 @@ means for risk.
 ## Install
 
     zig build -Doptimize=ReleaseSafe
-    cp zig-out/bin/fys ~/.local/bin/   # or anywhere on PATH
+    cp zig-out/bin/fysis ~/.local/bin/   # or anywhere on PATH
 
 Requires Zig 0.16.0 to build and the `git` CLI at runtime.
 
 ## Usage
 
-    fys [repo_path] [--since 2025-01-01] [--top 10] [--json]
+    fysis [repo_path] [--since 2025-01-01] [--top 10] [--json]
 
 `repo_path` may be any directory inside a repository; analysis always runs
 against the repository toplevel. During development, `zig build run -- <args>`

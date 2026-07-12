@@ -12,7 +12,7 @@ const report = @import("report.zig");
 const version = "0.1.0";
 
 const usage =
-    \\usage: fys [repo_path] [options]
+    \\usage: fysis [repo_path] [options]
     \\
     \\Extracts decision-grade insight from a git repository:
     \\risk ranking, hotspots, knowledge silos / bus factor,
@@ -60,7 +60,7 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--version")) {
             var buf: [64]u8 = undefined;
             var w = std.Io.File.stdout().writer(io, &buf);
-            try w.interface.print("fys {s}\n", .{version});
+            try w.interface.print("fysis {s}\n", .{version});
             try w.interface.flush();
             return;
         } else if (std.mem.startsWith(u8, arg, "-")) {
