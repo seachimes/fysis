@@ -117,4 +117,5 @@ test {
     _ = @import("team.zig");
     _ = @import("risk.zig");
     _ = @import("report.zig");
+    _ = @import("pairkey.zig");
 }

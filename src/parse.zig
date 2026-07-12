@@ -69,16 +69,14 @@ pub fn parseLog(alloc: Allocator, raw: []const u8) ![]model.Commit {
 
         var cols = std.mem.splitScalar(u8, line, '\t');
         const added_s = cols.next() orelse continue;
-        const deleted_s = cols.next() orelse continue;
+        _ = cols.next() orelse continue; // deleted column (no metric uses it)
         const path_raw = cols.rest();
         if (path_raw.len == 0) continue;
         // バイナリファイルは "-" なので 0 扱い
         const added = std.fmt.parseInt(u32, added_s, 10) catch 0;
-        const deleted = std.fmt.parseInt(u32, deleted_s, 10) catch 0;
         try changes.append(alloc, .{
             .path = try normalizeRename(alloc, path_raw),
             .added = added,
-            .deleted = deleted,
         });
     }
     if (cur) |c| {
@@ -112,7 +110,6 @@ test "parseLog: single commit with two files" {
     try std.testing.expectEqual(@as(usize, 2), commits[0].changes.len);
     try std.testing.expectEqualStrings("src/main.zig", commits[0].changes[0].path);
     try std.testing.expectEqual(@as(u32, 10), commits[0].changes[0].added);
-    try std.testing.expectEqual(@as(u32, 2), commits[0].changes[0].deleted);
 }
 
 test "parseLog: multiple commits and blank separators" {

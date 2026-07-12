@@ -119,7 +119,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
 
 fn mkCommit(a: Allocator, email: []const u8, path: []const u8, added: u32) !model.Commit {
     const changes = try a.alloc(model.FileChange, 1);
-    changes[0] = .{ .path = path, .added = added, .deleted = 0 };
+    changes[0] = .{ .path = path, .added = added };
     return .{
         .hash = "h",
         .author_name = email,

@@ -52,7 +52,7 @@ const day: i64 = 86400;
 
 fn commit1(alloc: Allocator, ts: i64, path: []const u8) !model.Commit {
     const changes = try alloc.alloc(model.FileChange, 1);
-    changes[0] = .{ .path = path, .added = 1, .deleted = 0 };
+    changes[0] = .{ .path = path, .added = 1 };
     return .{
         .hash = "h",
         .author_name = "A",

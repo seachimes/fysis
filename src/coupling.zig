@@ -1,5 +1,6 @@
 const std = @import("std");
 const model = @import("model.zig");
+const pairkey = @import("pairkey.zig");
 const Allocator = std.mem.Allocator;
 
 /// これ以上のファイルを触るコミットは一括変更とみなして除外する
@@ -27,17 +28,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
         }
         for (c.changes, 0..) |x, i| {
             for (c.changes[i + 1 ..]) |y| {
-                var lo = x.path;
-                var hi = y.path;
-                if (std.mem.order(u8, lo, hi) == .gt) {
-                    const t = lo;
-                    lo = hi;
-                    hi = t;
-                }
-                const key = try std.fmt.allocPrint(alloc, "{s}\x00{s}", .{ lo, hi });
-                const g = try pair_counts.getOrPut(key);
-                if (!g.found_existing) g.value_ptr.* = 0;
-                g.value_ptr.* += 1;
+                try pairkey.bump(alloc, &pair_counts, x.path, y.path);
             }
         }
     }
@@ -47,9 +38,9 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
     while (it.next()) |e| {
         const co = e.value_ptr.*;
         if (co < min_support) continue;
-        var parts = std.mem.splitScalar(u8, e.key_ptr.*, 0x00);
-        const a_path = parts.next().?;
-        const b_path = parts.next().?;
+        const pk = pairkey.split(e.key_ptr.*);
+        const a_path = pk.a;
+        const b_path = pk.b;
         const ca = file_changes.get(a_path).?;
         const cb = file_changes.get(b_path).?;
         const conf = @as(f64, @floatFromInt(co)) / @as(f64, @floatFromInt(@min(ca, cb)));
@@ -69,7 +60,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
 
 fn mkCommit(a: Allocator, paths: []const []const u8) !model.Commit {
     var changes: std.ArrayList(model.FileChange) = .empty;
-    for (paths) |p| try changes.append(a, .{ .path = p, .added = 1, .deleted = 0 });
+    for (paths) |p| try changes.append(a, .{ .path = p, .added = 1 });
     return .{
         .hash = "h",
         .author_name = "A",

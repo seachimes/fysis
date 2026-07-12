@@ -1,5 +1,6 @@
 const std = @import("std");
 const model = @import("model.zig");
+const pairkey = @import("pairkey.zig");
 const Allocator = std.mem.Allocator;
 
 pub const active_window_days: i64 = 90;
@@ -46,10 +47,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
             const dir = topDir(ch.path);
             if (!seen_dirs.contains(dir)) {
                 try seen_dirs.put(dir, {});
-                const key = try std.fmt.allocPrint(alloc, "{s}\x00{s}", .{ dir, c.author_email });
-                const g = try dir_author.getOrPut(key);
-                if (!g.found_existing) g.value_ptr.* = 0;
-                g.value_ptr.* += 1;
+                try pairkey.bumpOrdered(alloc, &dir_author, dir, c.author_email);
                 const t = try dir_total.getOrPut(dir);
                 if (!t.found_existing) t.value_ptr.* = 0;
                 t.value_ptr.* += 1;
@@ -64,9 +62,9 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
     var best = std.StringHashMap(DirOwner).init(alloc);
     var dit = dir_author.iterator();
     while (dit.next()) |e| {
-        var parts = std.mem.splitScalar(u8, e.key_ptr.*, 0x00);
-        const dir = parts.next().?;
-        const author = parts.next().?;
+        const pk = pairkey.split(e.key_ptr.*);
+        const dir = pk.a;
+        const author = pk.b;
         const count = e.value_ptr.*;
         const g = try best.getOrPut(dir);
         if (!g.found_existing or g.value_ptr.commits < count) {
@@ -101,20 +99,17 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
         }.asc);
         for (names.items, 0..) |x, i| {
             for (names.items[i + 1 ..]) |y| {
-                const key = try std.fmt.allocPrint(alloc, "{s}\x00{s}", .{ x, y });
-                const g = try pair_files.getOrPut(key);
-                if (!g.found_existing) g.value_ptr.* = 0;
-                g.value_ptr.* += 1;
+                try pairkey.bump(alloc, &pair_files, x, y);
             }
         }
     }
     var collabs: std.ArrayList(Collaboration) = .empty;
     var pit = pair_files.iterator();
     while (pit.next()) |e| {
-        var parts = std.mem.splitScalar(u8, e.key_ptr.*, 0x00);
+        const pk = pairkey.split(e.key_ptr.*);
         try collabs.append(alloc, .{
-            .a = parts.next().?,
-            .b = parts.next().?,
+            .a = pk.a,
+            .b = pk.b,
             .shared_files = e.value_ptr.*,
         });
     }
@@ -145,7 +140,7 @@ const day: i64 = 86400;
 
 fn mkCommit(a: Allocator, email: []const u8, path: []const u8, ts: i64) !model.Commit {
     const changes = try a.alloc(model.FileChange, 1);
-    changes[0] = .{ .path = path, .added = 1, .deleted = 0 };
+    changes[0] = .{ .path = path, .added = 1 };
     return .{
         .hash = "h",
         .author_name = email,

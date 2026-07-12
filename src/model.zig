@@ -1,7 +1,6 @@
 pub const FileChange = struct {
     path: []const u8,
     added: u32,
-    deleted: u32,
 };
 
 pub const Commit = struct {
