@@ -18,10 +18,21 @@ means for risk.
 
 ## Install
 
+### Script (Linux / macOS)
+
+    curl -fsSL https://raw.githubusercontent.com/seachimes/fysis/main/install.sh | sh
+
+Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
+Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
+`FYSIS_VERSION=0.1.0`. While this repository is private the one-liner needs
+authentication — use `gh release download` instead until it goes public.
+
+### From source
+
     zig build -Doptimize=ReleaseSafe
     cp zig-out/bin/fysis ~/.local/bin/   # or anywhere on PATH
 
-Requires Zig 0.16.0 to build and the `git` CLI at runtime.
+Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
 
 ## Usage
 
