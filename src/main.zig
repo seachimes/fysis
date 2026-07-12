@@ -9,6 +9,8 @@ const team = @import("team.zig");
 const risk = @import("risk.zig");
 const report = @import("report.zig");
 
+const version = "0.1.0";
+
 const usage =
     \\usage: fys [repo_path] [options]
     \\
@@ -20,6 +22,7 @@ const usage =
     \\  --since <date>   limit history, e.g. 2025-01-01
     \\  --top <n>        rows per section (default 10)
     \\  --json           machine-readable output
+    \\  --version        show version
     \\  -h, --help       show this help
     \\
 ;
@@ -54,6 +57,12 @@ pub fn main(init: std.process.Init) !void {
             try w.interface.print("{s}", .{usage});
             try w.interface.flush();
             return;
+        } else if (std.mem.eql(u8, arg, "--version")) {
+            var buf: [64]u8 = undefined;
+            var w = std.Io.File.stdout().writer(io, &buf);
+            try w.interface.print("fys {s}\n", .{version});
+            try w.interface.flush();
+            return;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             std.process.fatal("unknown option '{s}'\n{s}", .{ arg, usage });
         } else {
@@ -61,9 +70,15 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
-    repo_path = try git.toplevel(arena, io, repo_path);
+    repo_path = git.toplevel(arena, io, repo_path) catch |err| switch (err) {
+        error.GitFailed => std.process.fatal("'{s}' is not inside a git repository", .{repo_path}),
+        else => |e| return e,
+    };
 
-    const raw_log = try git.readLog(arena, io, repo_path, since);
+    const raw_log = git.readLog(arena, io, repo_path, since) catch |err| switch (err) {
+        error.GitFailed => std.process.fatal("git log failed in '{s}' (empty repository?)", .{repo_path}),
+        else => |e| return e,
+    };
     const commits = try parse.parseLog(arena, raw_log);
     const raw_files = try git.listFiles(arena, io, repo_path);
     const paths = try git.parseFileList(arena, raw_files);

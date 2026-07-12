@@ -16,11 +16,31 @@ means for risk.
 - **AI readability** — 0-100 score: long-file ratio, dir depth, README/agent docs
 - **Team** — directory leads, active authors, collaboration pairs
 
+## Install
+
+    zig build -Doptimize=ReleaseSafe
+    cp zig-out/bin/fys ~/.local/bin/   # or anywhere on PATH
+
+Requires Zig 0.16.0 to build and the `git` CLI at runtime.
+
 ## Usage
 
-    zig build run -- <repo_path> [--since 2025-01-01] [--top 10] [--json]
+    fys [repo_path] [--since 2025-01-01] [--top 10] [--json]
 
-Requires Zig 0.16.0 and the `git` CLI.
+`repo_path` may be any directory inside a repository; analysis always runs
+against the repository toplevel. During development, `zig build run -- <args>`
+works too.
+
+## Known limitations
+
+- Author identity is the exact author email; one person committing under
+  several addresses is counted as several authors (silos are under-reported).
+- Paths with non-ASCII characters are shown as git's C-quoted form unless
+  `core.quotepath=false` is set in git config.
+- Rename tracking applies from the rename commit onward; history under the
+  old path stays attributed to the old path.
+- Binary files and files larger than 4 MB are excluded from the structure
+  and risk metrics.
 
 ## Development
 
