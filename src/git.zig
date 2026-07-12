@@ -23,6 +23,12 @@ pub fn listFiles(gpa: Allocator, io: Io, repo_path: []const u8) ![]u8 {
     return runGit(gpa, io, repo_path, &.{ "git", "ls-files" });
 }
 
+/// `git rev-parse --show-toplevel` の結果(末尾改行を除去した絶対パス)。
+pub fn toplevel(gpa: Allocator, io: Io, repo_path: []const u8) ![]const u8 {
+    const raw = try runGit(gpa, io, repo_path, &.{ "git", "rev-parse", "--show-toplevel" });
+    return std.mem.trimEnd(u8, raw, "\n");
+}
+
 pub fn parseFileList(alloc: Allocator, raw: []const u8) ![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var lines = std.mem.tokenizeScalar(u8, raw, '\n');
@@ -108,4 +114,15 @@ test "readLog + parseLog against a real temp repo" {
     const paths = try parseFileList(arena, raw_files);
     try std.testing.expectEqual(@as(usize, 1), paths.len);
     try std.testing.expectEqualStrings("a.txt", paths[0]);
+
+    try cwd.createDirPath(io, tmp ++ "/sub");
+    try cwd.writeFile(io, .{
+        .sub_path = tmp ++ "/sub/b.txt",
+        .data = "x\n",
+    });
+    try sh.run(gpa, io, tmp, &.{ "git", "add", "." });
+    try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "second" });
+
+    const top = try toplevel(arena, io, tmp ++ "/sub");
+    try std.testing.expect(std.mem.endsWith(u8, top, "tmp-git-test-repo"));
 }

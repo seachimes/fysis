@@ -61,6 +61,8 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
+    repo_path = try git.toplevel(arena, io, repo_path);
+
     const raw_log = try git.readLog(arena, io, repo_path, since);
     const commits = try parse.parseLog(arena, raw_log);
     const raw_files = try git.listFiles(arena, io, repo_path);
