@@ -20,4 +20,5 @@ test {
     _ = @import("structure.zig");
     _ = @import("team.zig");
     _ = @import("risk.zig");
+    _ = @import("report.zig");
 }
