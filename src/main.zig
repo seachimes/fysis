@@ -8,6 +8,7 @@ const structure = @import("structure.zig");
 const team = @import("team.zig");
 const risk = @import("risk.zig");
 const report = @import("report.zig");
+const filter = @import("filter.zig");
 
 const version = "0.1.0";
 
@@ -19,11 +20,14 @@ const usage =
     \\change coupling, AI readability, team structure.
     \\
     \\options:
-    \\  --since <date>   limit history, e.g. 2025-01-01
-    \\  --top <n>        rows per section (default 10)
-    \\  --json           machine-readable output
-    \\  --version        show version
-    \\  -h, --help       show this help
+    \\  --since <date>          limit history, e.g. 2025-01-01
+    \\  --top <n>               rows per section (default 10)
+    \\  --json                  machine-readable output
+    \\  --exclude <glob>        exclude paths (repeatable; '*' wildcard,
+    \\                          no '/' in pattern = match file name only)
+    \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
+    \\  --version               show version
+    \\  -h, --help              show this help
     \\
 ;
 
@@ -37,6 +41,8 @@ pub fn main(init: std.process.Init) !void {
     var since: ?[]const u8 = null;
     var top: usize = 10;
     var json_out = false;
+    var use_default_excludes = true;
+    var excludes: std.ArrayList([]const u8) = .empty;
 
     var it = try init.minimal.args.iterateAllocator(arena);
     defer it.deinit();
@@ -47,6 +53,11 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--since")) {
             const v = it.next() orelse std.process.fatal("--since requires a value", .{});
             since = try arena.dupe(u8, v);
+        } else if (std.mem.eql(u8, arg, "--exclude")) {
+            const v = it.next() orelse std.process.fatal("--exclude requires a value", .{});
+            try excludes.append(arena, try arena.dupe(u8, v));
+        } else if (std.mem.eql(u8, arg, "--no-default-excludes")) {
+            use_default_excludes = false;
         } else if (std.mem.eql(u8, arg, "--top")) {
             const v = it.next() orelse std.process.fatal("--top requires a value", .{});
             top = std.fmt.parseInt(usize, v, 10) catch
@@ -79,9 +90,11 @@ pub fn main(init: std.process.Init) !void {
         error.GitFailed => std.process.fatal("git log failed in '{s}' (empty repository?)", .{repo_path}),
         else => |e| return e,
     };
-    const commits = try parse.parseLog(arena, raw_log);
+    if (use_default_excludes) try excludes.appendSlice(arena, &filter.default_excludes);
+
+    const commits = try filter.filterCommits(arena, try parse.parseLog(arena, raw_log), excludes.items);
     const raw_files = try git.listFiles(arena, io, repo_path);
-    const paths = try git.parseFileList(arena, raw_files);
+    const paths = try filter.filterPaths(arena, try git.parseFileList(arena, raw_files), excludes.items);
     const infos = try structure.scanFiles(arena, io, repo_path, paths);
     const now = std.Io.Timestamp.now(io, .real).toSeconds();
 
@@ -118,4 +131,5 @@ test {
     _ = @import("risk.zig");
     _ = @import("report.zig");
     _ = @import("pairkey.zig");
+    _ = @import("filter.zig");
 }

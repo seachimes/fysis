@@ -1,0 +1,147 @@
+const std = @import("std");
+const model = @import("model.zig");
+const Allocator = std.mem.Allocator;
+
+/// 生成物であり変更頻度メトリクスのノイズになるlockfile群。
+/// `--no-default-excludes` で解除できる。
+pub const default_excludes = [_][]const u8{
+    "Cargo.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lockb",
+    "bun.lock",
+    "deno.lock",
+    "go.sum",
+    "composer.lock",
+    "Gemfile.lock",
+    "poetry.lock",
+    "Pipfile.lock",
+    "uv.lock",
+    "flake.lock",
+    "packages.lock.json",
+    "gradle.lockfile",
+    "Package.resolved",
+};
+
+/// `*` のみ対応の最小glob(`*` は `/` もまたいでマッチする)。
+pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
+    var p: usize = 0;
+    var t: usize = 0;
+    var star: ?usize = null;
+    var mark: usize = 0;
+    while (t < text.len) {
+        if (p < pattern.len and pattern[p] == '*') {
+            star = p;
+            mark = t;
+            p += 1;
+        } else if (p < pattern.len and pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if (star) |s| {
+            p = s + 1;
+            mark += 1;
+            t = mark;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.len and pattern[p] == '*') p += 1;
+    return p == pattern.len;
+}
+
+/// `/` を含まないパターンはファイル名(basename)と、含むパターンはパス全体と照合する。
+pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
+    const base = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
+    for (patterns) |pat| {
+        const target = if (std.mem.indexOfScalar(u8, pat, '/') != null) path else base;
+        if (matchGlob(pat, target)) return true;
+    }
+    return false;
+}
+
+/// 各コミットの changes から除外パスを落とす。コミット自体は保持する
+/// (changes が空になっても著者の活動記録として team メトリクスに残す)。
+pub fn filterCommits(alloc: Allocator, commits: []model.Commit, patterns: []const []const u8) ![]model.Commit {
+    if (patterns.len == 0) return commits;
+    for (commits) |*c| {
+        var kept: std.ArrayList(model.FileChange) = .empty;
+        for (c.changes) |ch| {
+            if (!isExcluded(patterns, ch.path)) try kept.append(alloc, ch);
+        }
+        c.changes = try kept.toOwnedSlice(alloc);
+    }
+    return commits;
+}
+
+pub fn filterPaths(alloc: Allocator, paths: []const []const u8, patterns: []const []const u8) ![]const []const u8 {
+    if (patterns.len == 0) return paths;
+    var kept: std.ArrayList([]const u8) = .empty;
+    for (paths) |p| {
+        if (!isExcluded(patterns, p)) try kept.append(alloc, p);
+    }
+    return kept.toOwnedSlice(alloc);
+}
+
+// ---- tests ----
+
+test "matchGlob: literals and stars" {
+    try std.testing.expect(matchGlob("Cargo.lock", "Cargo.lock"));
+    try std.testing.expect(!matchGlob("Cargo.lock", "Cargo.toml"));
+    try std.testing.expect(matchGlob("*.lock", "poetry.lock"));
+    try std.testing.expect(!matchGlob("*.lock", "lock.zig"));
+    try std.testing.expect(matchGlob("CHANGELOG*", "CHANGELOG.md"));
+    try std.testing.expect(matchGlob("*test*", "src/a_test_b.zig"));
+    try std.testing.expect(matchGlob("*", "anything/at/all"));
+    try std.testing.expect(!matchGlob("", "x"));
+    try std.testing.expect(matchGlob("", ""));
+}
+
+test "isExcluded: basename rule vs path rule" {
+    const pats = [_][]const u8{ "Cargo.lock", "dist/*", "*.min.js" };
+    // '/' なしパターンはどの深さの basename にも効く
+    try std.testing.expect(isExcluded(&pats, "sub/dir/Cargo.lock"));
+    try std.testing.expect(isExcluded(&pats, "Cargo.lock"));
+    try std.testing.expect(!isExcluded(&pats, "src/Cargo.lock.bak"));
+    // '/' ありパターンはパス全体に効く
+    try std.testing.expect(isExcluded(&pats, "dist/app.js"));
+    try std.testing.expect(!isExcluded(&pats, "src/dist.js"));
+    try std.testing.expect(isExcluded(&pats, "vendor/lib.min.js"));
+}
+
+test "default excludes catch nested lockfiles" {
+    try std.testing.expect(isExcluded(&default_excludes, "backend/Cargo.lock"));
+    try std.testing.expect(isExcluded(&default_excludes, "frontend/pnpm-lock.yaml"));
+    try std.testing.expect(!isExcluded(&default_excludes, "src/main.zig"));
+}
+
+test "filterCommits drops changes but keeps commits" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const changes = try a.alloc(model.FileChange, 2);
+    changes[0] = .{ .path = "src/main.zig", .added = 5 };
+    changes[1] = .{ .path = "Cargo.lock", .added = 500 };
+    var commits = try a.alloc(model.Commit, 1);
+    commits[0] = .{ .hash = "h", .author_name = "A", .author_email = "a@x", .timestamp = 0, .changes = changes };
+
+    const pats = [_][]const u8{"Cargo.lock"};
+    const out = try filterCommits(a, commits, &pats);
+    try std.testing.expectEqual(@as(usize, 1), out.len);
+    try std.testing.expectEqual(@as(usize, 1), out[0].changes.len);
+    try std.testing.expectEqualStrings("src/main.zig", out[0].changes[0].path);
+}
+
+test "filterPaths" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const paths = [_][]const u8{ "src/main.zig", "yarn.lock", "web/yarn.lock" };
+    const pats = [_][]const u8{"yarn.lock"};
+    const out = try filterPaths(a, &paths, &pats);
+    try std.testing.expectEqual(@as(usize, 1), out.len);
+    try std.testing.expectEqualStrings("src/main.zig", out[0]);
+}

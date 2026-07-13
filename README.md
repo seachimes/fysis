@@ -37,6 +37,14 @@ Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
 ## Usage
 
     fysis [repo_path] [--since 2025-01-01] [--top 10] [--json]
+          [--exclude <glob>] [--no-default-excludes]
+
+Lockfiles (Cargo.lock, package-lock.json, yarn.lock, go.sum, ...) are
+excluded from all metrics by default — they are generated churn, not
+knowledge. Disable with `--no-default-excludes`. Add your own exclusions
+with repeatable `--exclude` globs: `*` is the only wildcard, and a pattern
+without `/` matches file names at any depth (`--exclude 'CHANGELOG*'`,
+`--exclude 'dist/*'`).
 
 `repo_path` may be any directory inside a repository; analysis always runs
 against the repository toplevel. During development, `zig build run -- <args>`
