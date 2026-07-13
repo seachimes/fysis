@@ -170,3 +170,15 @@ test "scanFiles: counts lines and skips binary" {
     try std.testing.expectEqual(@as(u32, 3), infos[0].lines);
     try std.testing.expectEqual(@as(u32, 2), infos[1].lines);
 }
+
+test "assess: empty file list does not divide by zero" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const rep = try assess(a, &.{});
+    try std.testing.expectEqual(@as(u32, 0), rep.total_files);
+    try std.testing.expectEqual(@as(f64, 0), rep.avg_file_lines);
+    // README なし -15、agent doc なし -10 のみ減点
+    try std.testing.expectEqual(@as(u32, 75), rep.score);
+}

@@ -84,3 +84,19 @@ test "compute: hot+siloed+large outranks hot+shared+small; deleted files exclude
     // small: 1.0 * (0.4+0.6*0.5) * (0.4+0.6*0.1) = 0.7 * 0.46 = 0.322
     try std.testing.expectApproxEqAbs(@as(f64, 0.322), risks[1].risk, 0.0001);
 }
+
+test "compute: no hotspot present in working tree yields empty ranking" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const hotspots = [_]hotspot.Hotspot{
+        .{ .path = "gone.zig", .score = 5, .changes = 5, .last_touch = 0 },
+    };
+    const own = [_]ownership.FileOwnership{
+        .{ .path = "gone.zig", .owner = "a@x", .owner_share = 1.0, .author_count = 1, .changes = 5, .is_silo = true },
+    };
+    const files = [_]structure.FileInfo{};
+    const risks = try compute(a, &hotspots, &own, &files);
+    try std.testing.expectEqual(@as(usize, 0), risks.len);
+}

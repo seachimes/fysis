@@ -120,3 +120,21 @@ test "compute: bulk commits are ignored" {
     const pairs = try compute(a, commits.items);
     try std.testing.expectEqual(@as(usize, 0), pairs.len);
 }
+
+test "compute: high support but low confidence is filtered" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // a.zig と b.zig は3回同時変更(support は足りる)が、
+    // 両者とも単独でさらに3回ずつ変更されるので confidence = 3/6 = 0.5 < 0.6
+    var commits: std.ArrayList(model.Commit) = .empty;
+    var i: usize = 0;
+    while (i < 3) : (i += 1) {
+        try commits.append(a, try mkCommit(a, &.{ "a.zig", "b.zig" }));
+        try commits.append(a, try mkCommit(a, &.{"a.zig"}));
+        try commits.append(a, try mkCommit(a, &.{"b.zig"}));
+    }
+    const pairs = try compute(a, commits.items);
+    try std.testing.expectEqual(@as(usize, 0), pairs.len);
+}
