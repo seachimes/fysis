@@ -2,8 +2,8 @@ const std = @import("std");
 const model = @import("model.zig");
 const Allocator = std.mem.Allocator;
 
-/// 生成物であり変更頻度メトリクスのノイズになるlockfile群。
-/// `--no-default-excludes` で解除できる。
+/// Generated lockfiles that add noise to change-frequency metrics.
+/// Users can include them with `--no-default-excludes`.
 pub const default_excludes = [_][]const u8{
     "Cargo.lock",
     "package-lock.json",
@@ -25,7 +25,7 @@ pub const default_excludes = [_][]const u8{
     "Package.resolved",
 };
 
-/// `*` のみ対応の最小glob(`*` は `/` もまたいでマッチする)。
+/// Minimal glob matcher supporting only `*`, which can also match `/`.
 pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
     var p: usize = 0;
     var t: usize = 0;
@@ -51,7 +51,7 @@ pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
     return p == pattern.len;
 }
 
-/// `/` を含まないパターンはファイル名(basename)と、含むパターンはパス全体と照合する。
+/// Match patterns without `/` against the basename and other patterns against the full path.
 pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
     const base = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
     for (patterns) |pat| {
@@ -61,8 +61,8 @@ pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
     return false;
 }
 
-/// 各コミットの changes から除外パスを落とす。コミット自体は保持する
-/// (changes が空になっても著者の活動記録として team メトリクスに残す)。
+/// Remove excluded paths from each commit while preserving the commit itself.
+/// A commit with no remaining changes still contributes author activity to team metrics.
 pub fn filterCommits(alloc: Allocator, commits: []model.Commit, patterns: []const []const u8) ![]model.Commit {
     if (patterns.len == 0) return commits;
     for (commits) |*c| {
@@ -100,11 +100,11 @@ test "matchGlob: literals and stars" {
 
 test "isExcluded: basename rule vs path rule" {
     const pats = [_][]const u8{ "Cargo.lock", "dist/*", "*.min.js" };
-    // '/' なしパターンはどの深さの basename にも効く
+    // Patterns without '/' apply to basenames at any depth.
     try std.testing.expect(isExcluded(&pats, "sub/dir/Cargo.lock"));
     try std.testing.expect(isExcluded(&pats, "Cargo.lock"));
     try std.testing.expect(!isExcluded(&pats, "src/Cargo.lock.bak"));
-    // '/' ありパターンはパス全体に効く
+    // Patterns with '/' apply to the full path.
     try std.testing.expect(isExcluded(&pats, "dist/app.js"));
     try std.testing.expect(!isExcluded(&pats, "src/dist.js"));
     try std.testing.expect(isExcluded(&pats, "vendor/lib.min.js"));

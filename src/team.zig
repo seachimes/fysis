@@ -31,11 +31,11 @@ fn topDir(path: []const u8) []const u8 {
 }
 
 pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamReport {
-    var last_seen = std.StringHashMap(i64).init(alloc); // author -> 最終コミット時刻
-    // "dir\x00author" -> commit数 / dir -> commit総数
+    var last_seen = std.StringHashMap(i64).init(alloc); // author -> latest commit timestamp
+    // "dir\x00author" -> commit count; dir -> total commit count
     var dir_author = std.StringHashMap(u32).init(alloc);
     var dir_total = std.StringHashMap(u32).init(alloc);
-    // file -> 著者集合
+    // file -> set of authors
     var file_authors = std.StringHashMap(std.StringHashMap(void)).init(alloc);
 
     for (commits) |c| {
@@ -58,7 +58,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
         }
     }
 
-    // dirごとの最多著者
+    // Most frequent author in each directory.
     var best = std.StringHashMap(DirOwner).init(alloc);
     var dit = dir_author.iterator();
     while (dit.next()) |e| {
@@ -67,7 +67,9 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
         const author = pk.b;
         const count = e.value_ptr.*;
         const g = try best.getOrPut(dir);
-        if (!g.found_existing or g.value_ptr.commits < count) {
+        if (!g.found_existing or g.value_ptr.commits < count or
+            (g.value_ptr.commits == count and std.mem.order(u8, author, g.value_ptr.author) == .lt))
+        {
             g.value_ptr.* = .{ .dir = dir, .author = author, .commits = count, .share = 0 };
         }
     }
@@ -85,7 +87,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
         }
     }.asc);
 
-    // コラボレーション: ファイルごとの著者ペア
+    // Collaboration: author pairs for each file.
     var pair_files = std.StringHashMap(u32).init(alloc);
     var fit = file_authors.iterator();
     while (fit.next()) |fe| {
@@ -115,11 +117,14 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
     }
     std.mem.sort(Collaboration, collabs.items, {}, struct {
         fn desc(_: void, x: Collaboration, y: Collaboration) bool {
-            return x.shared_files > y.shared_files;
+            if (x.shared_files != y.shared_files) return x.shared_files > y.shared_files;
+            const a_order = std.mem.order(u8, x.a, y.a);
+            if (a_order != .eq) return a_order == .lt;
+            return std.mem.order(u8, x.b, y.b) == .lt;
         }
     }.desc);
 
-    // 活動状況
+    // Author activity.
     var active: u32 = 0;
     var lit = last_seen.valueIterator();
     while (lit.next()) |ts| {
@@ -157,11 +162,11 @@ test "compute: dir owners, activity, collaborations" {
 
     const now: i64 = 1_000_000_000;
     var commits: [5]model.Commit = .{
-        // frontend/: alice 2コミット(直近), bob 1コミット(1年前)
+        // frontend/: two recent commits by Alice and one year-old commit by Bob.
         try mkCommit(a, "alice@x", "frontend/app.ts", now - 5 * day),
         try mkCommit(a, "alice@x", "frontend/app.ts", now - 3 * day),
         try mkCommit(a, "bob@x", "frontend/app.ts", now - 365 * day),
-        // backend/: bob のみ
+        // backend/: Bob only.
         try mkCommit(a, "bob@x", "backend/api.go", now - 365 * day),
         // root file
         try mkCommit(a, "alice@x", "Makefile", now - 1 * day),
@@ -169,9 +174,9 @@ test "compute: dir owners, activity, collaborations" {
     const rep = try compute(a, &commits, now);
 
     try std.testing.expectEqual(@as(u32, 2), rep.author_count);
-    try std.testing.expectEqual(@as(u32, 1), rep.active_authors_90d); // aliceのみ
+    try std.testing.expectEqual(@as(u32, 1), rep.active_authors_90d); // Alice only.
 
-    // dir名昇順: (root), backend, frontend
+    // Directory name order: (root), backend, frontend.
     try std.testing.expectEqual(@as(usize, 3), rep.dir_owners.len);
     try std.testing.expectEqualStrings("(root)", rep.dir_owners[0].dir);
     try std.testing.expectEqualStrings("backend", rep.dir_owners[1].dir);
@@ -181,7 +186,20 @@ test "compute: dir owners, activity, collaborations" {
     try std.testing.expectEqual(@as(u32, 2), rep.dir_owners[2].commits);
     try std.testing.expectApproxEqAbs(@as(f64, 2.0 / 3.0), rep.dir_owners[2].share, 0.0001);
 
-    // alice と bob は frontend/app.ts を共有
+    // Alice and Bob both contribute to frontend/app.ts.
     try std.testing.expectEqual(@as(usize, 1), rep.collaborations.len);
     try std.testing.expectEqual(@as(u32, 1), rep.collaborations[0].shared_files);
+}
+
+test "compute: directory lead ties use author email for deterministic ownership" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const commits = [_]model.Commit{
+        try mkCommit(a, "zeta@x", "src/a.zig", 1),
+        try mkCommit(a, "alpha@x", "src/b.zig", 2),
+    };
+    const rep = try compute(a, &commits, 2);
+    try std.testing.expectEqualStrings("alpha@x", rep.dir_owners[0].author);
 }

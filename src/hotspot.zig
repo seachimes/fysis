@@ -6,7 +6,7 @@ pub const half_life_days: f64 = 90.0;
 
 pub const Hotspot = struct {
     path: []const u8,
-    /// 新しさで減衰させた変更頻度: sum(exp(-ln2 * age_days / 90))
+    /// Recency-decayed change frequency: sum(exp(-ln2 * age_days / 90)).
     score: f64,
     changes: u32,
     last_touch: i64,
@@ -40,7 +40,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) ![]Hot
     }
     std.mem.sort(Hotspot, list.items, {}, struct {
         fn desc(_: void, x: Hotspot, y: Hotspot) bool {
-            return x.score > y.score;
+            if (x.score != y.score) return x.score > y.score;
+            return std.mem.order(u8, x.path, y.path) == .lt;
         }
     }.desc);
     return list.toOwnedSlice(alloc);
@@ -81,7 +82,7 @@ test "compute: recent activity outranks stale bulk, sorted desc" {
     const a = arena.allocator();
 
     const now: i64 = 1_000_000_000;
-    // stale.zig: 5回変更、ただし2年前 / hot.zig: 3回変更、直近3日
+    // stale.zig: five changes two years ago; hot.zig: three changes in the last three days.
     var commits: std.ArrayList(model.Commit) = .empty;
     var i: i64 = 0;
     while (i < 5) : (i += 1) try commits.append(a, try commit1(a, now - 730 * day - i, "stale.zig"));

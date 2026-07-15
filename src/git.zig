@@ -3,7 +3,7 @@ const parse = @import("parse.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-/// コミットヘッダ: \x01<hash>\x02<author name>\x02<email>\x02<unix ts>
+/// Commit header: \x01<hash>\x02<author name>\x02<email>\x02<unix ts>
 const log_format = "--pretty=format:\x01%H\x02%an\x02%ae\x02%at";
 
 pub fn readLog(gpa: Allocator, io: Io, repo_path: []const u8, since: ?[]const u8) ![]u8 {
@@ -23,7 +23,7 @@ pub fn listFiles(gpa: Allocator, io: Io, repo_path: []const u8) ![]u8 {
     return runGit(gpa, io, repo_path, &.{ "git", "ls-files" });
 }
 
-/// `git rev-parse --show-toplevel` の結果(末尾改行を除去した絶対パス)。
+/// Absolute path returned by `git rev-parse --show-toplevel`, without its trailing newline.
 pub fn toplevel(gpa: Allocator, io: Io, repo_path: []const u8) ![]const u8 {
     const raw = try runGit(gpa, io, repo_path, &.{ "git", "rev-parse", "--show-toplevel" });
     return std.mem.trimEnd(u8, raw, "\n");

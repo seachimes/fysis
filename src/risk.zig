@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 
 pub const RiskEntry = struct {
     path: []const u8,
-    /// 0..1 正規化済み
+    /// Normalized to 0..1.
     risk: f64,
     hotspot_score: f64,
     owner: []const u8,
@@ -33,7 +33,7 @@ pub fn compute(
     var out: std.ArrayList(RiskEntry) = .empty;
     for (hotspots) |h| {
         const o = own_map.get(h.path) orelse continue;
-        const lines = lines_map.get(h.path) orelse continue; // 履歴のみのファイルは除外
+        const lines = lines_map.get(h.path) orelse continue; // Exclude files that exist only in history.
         const hot_norm: f64 = if (max_score == 0) 0 else h.score / max_score;
         const size_norm = @min(1.0, @as(f64, @floatFromInt(lines)) / 1000.0);
         try out.append(alloc, .{
@@ -47,7 +47,8 @@ pub fn compute(
     }
     std.mem.sort(RiskEntry, out.items, {}, struct {
         fn desc(_: void, x: RiskEntry, y: RiskEntry) bool {
-            return x.risk > y.risk;
+            if (x.risk != y.risk) return x.risk > y.risk;
+            return std.mem.order(u8, x.path, y.path) == .lt;
         }
     }.desc);
     return out.toOwnedSlice(alloc);
@@ -73,7 +74,7 @@ test "compute: hot+siloed+large outranks hot+shared+small; deleted files exclude
     const files = [_]structure.FileInfo{
         .{ .path = "big.zig", .lines = 1000 },
         .{ .path = "small.zig", .lines = 100 },
-        // gone.zig は作業ツリーにない
+        // gone.zig is not in the working tree.
     };
     const risks = try compute(a, &hotspots, &own, &files);
 

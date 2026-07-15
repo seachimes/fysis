@@ -1,8 +1,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// coupling/team が共有する "first\x00second" 形式の複合キー。
-/// 既存キーの加算はアロケーションなしで行い、新規キーのみ複製する。
+/// A "first\x00second" composite key shared by coupling and team metrics.
+/// Increment existing keys without allocating and duplicate only new keys.
 pub const separator: u8 = 0x00;
 
 pub const Pair = struct {
@@ -10,7 +10,7 @@ pub const Pair = struct {
     b: []const u8,
 };
 
-/// 辞書順に正規化してからカウンタを加算する(無向ペア用)。
+/// Canonicalize in lexical order before incrementing an unordered pair.
 pub fn bump(alloc: Allocator, map: *std.StringHashMap(u32), a: []const u8, b: []const u8) !void {
     if (std.mem.order(u8, a, b) == .gt) {
         return bumpOrdered(alloc, map, b, a);
@@ -18,7 +18,7 @@ pub fn bump(alloc: Allocator, map: *std.StringHashMap(u32), a: []const u8, b: []
     return bumpOrdered(alloc, map, a, b);
 }
 
-/// 引数の順序を保ったままカウンタを加算する(dir→author など有向キー用)。
+/// Preserve argument order when incrementing a directed key such as directory to author.
 pub fn bumpOrdered(alloc: Allocator, map: *std.StringHashMap(u32), first: []const u8, second: []const u8) !void {
     var buf: [4096]u8 = undefined;
     const total = first.len + 1 + second.len;

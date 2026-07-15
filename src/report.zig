@@ -41,7 +41,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
     try w.print("\n## Ownership\n", .{});
     try w.print("  Bus factor: {d}\n", .{ins.ownership.bus_factor});
     try w.print("  Top owners:\n", .{});
-    for (ins.ownership.top_authors[0..@min(5, ins.ownership.top_authors.len)]) |ta| {
+    for (ins.ownership.top_authors[0..@min(top, ins.ownership.top_authors.len)]) |ta| {
         try w.print("    {s}: primary owner of {d} files\n", .{ ta.author, ta.owned_files });
     }
     try w.print("  Knowledge silos (owner share >= {d:.0}%, >= {d} changes):\n", .{
@@ -56,7 +56,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
         });
         shown += 1;
     }
-    if (shown == 0) try w.print("    (none)\n", .{});
+    if (shown == 0 and top > 0) try w.print("    (none)\n", .{});
 
     try w.print("\n## Coupling (files that change together)\n", .{});
     for (ins.coupling[0..@min(top, ins.coupling.len)]) |p| {
@@ -77,7 +77,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
         if (s.has_readme) "yes" else "no",
         if (s.has_agent_docs) "yes" else "no",
     });
-    for (s.long_files[0..@min(5, s.long_files.len)]) |f| {
+    for (s.long_files[0..@min(top, s.long_files.len)]) |f| {
         try w.print("    {d} lines  {s}\n", .{ f.lines, f.path });
     }
 
@@ -87,13 +87,13 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
         t.author_count, t.active_authors_90d,
     });
     try w.print("  Directory leads:\n", .{});
-    for (t.dir_owners) |o| {
+    for (t.dir_owners[0..@min(top, t.dir_owners.len)]) |o| {
         try w.print("    {s}/  {s} ({d:.0}% of {d} commits)\n", .{
             o.dir, o.author, o.share * 100, o.commits,
         });
     }
     try w.print("  Collaboration pairs:\n", .{});
-    for (t.collaborations[0..@min(10, t.collaborations.len)]) |c| {
+    for (t.collaborations[0..@min(top, t.collaborations.len)]) |c| {
         try w.print("    {s} <-> {s}: {d} shared files\n", .{ c.a, c.b, c.shared_files });
     }
     if (t.collaborations.len == 0) try w.print("    (none)\n", .{});
@@ -172,4 +172,16 @@ test "renderJson: valid json with expected keys" {
     const out = aw.written();
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"risks\":") != null);
+}
+
+test "renderText: top limits every variable-length section" {
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+
+    try renderText(&aw.writer, sampleInsight(), 0);
+    const out = aw.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "solo.zig") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "api.zig") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "src/") == null);
 }

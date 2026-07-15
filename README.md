@@ -24,8 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.1.0`. While this repository is private the one-liner needs
-authentication — use `gh release download` instead until it goes public.
+`FYSIS_VERSION=0.1.0`.
 
 ### From source
 
@@ -64,3 +63,7 @@ works too.
 ## Development
 
     zig build test
+
+## License
+
+MIT. See [LICENSE](LICENSE).

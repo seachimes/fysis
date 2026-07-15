@@ -3,7 +3,7 @@ const model = @import("model.zig");
 const pairkey = @import("pairkey.zig");
 const Allocator = std.mem.Allocator;
 
-/// これ以上のファイルを触るコミットは一括変更とみなして除外する
+/// Treat commits touching more files than this as bulk changes and exclude them.
 pub const max_commit_files: usize = 30;
 pub const min_support: u32 = 3;
 pub const min_confidence: f64 = 0.6;
@@ -50,7 +50,10 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
     std.mem.sort(Pair, out.items, {}, struct {
         fn desc(_: void, x: Pair, y: Pair) bool {
             if (x.co_changes != y.co_changes) return x.co_changes > y.co_changes;
-            return x.confidence > y.confidence;
+            if (x.confidence != y.confidence) return x.confidence > y.confidence;
+            const a_order = std.mem.order(u8, x.a, y.a);
+            if (a_order != .eq) return a_order == .lt;
+            return std.mem.order(u8, x.b, y.b) == .lt;
         }
     }.desc);
     return out.toOwnedSlice(alloc);
@@ -107,7 +110,7 @@ test "compute: bulk commits are ignored" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // 40ファイルのコミット4回 → 全部除外され、ペアなし
+    // Four 40-file commits are all excluded, leaving no pairs.
     var big_paths: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (i < 40) : (i += 1) {
@@ -126,8 +129,8 @@ test "compute: high support but low confidence is filtered" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // a.zig と b.zig は3回同時変更(support は足りる)が、
-    // 両者とも単独でさらに3回ずつ変更されるので confidence = 3/6 = 0.5 < 0.6
+    // a.zig and b.zig change together three times, satisfying support, but each also
+    // changes alone three times, so confidence = 3/6 = 0.5 < 0.6.
     var commits: std.ArrayList(model.Commit) = .empty;
     var i: usize = 0;
     while (i < 3) : (i += 1) {

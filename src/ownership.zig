@@ -7,7 +7,7 @@ pub const silo_min_changes: u32 = 3;
 
 pub const FileOwnership = struct {
     path: []const u8,
-    /// 最大貢献者の author email
+    /// Author email of the largest contributor.
     owner: []const u8,
     owner_share: f64,
     author_count: u32,
@@ -43,7 +43,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
             gop.value_ptr.changes += 1;
             const ag = try gop.value_ptr.authors.getOrPut(c.author_email);
             if (!ag.found_existing) ag.value_ptr.* = 0;
-            ag.value_ptr.* += ch.added + 1;
+            ag.value_ptr.* += @as(u64, ch.added) + 1;
         }
     }
 
@@ -60,7 +60,9 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
         while (ait.next()) |ae| {
             total += ae.value_ptr.*;
             count += 1;
-            if (ae.value_ptr.* > best) {
+            if (ae.value_ptr.* > best or
+                (ae.value_ptr.* == best and std.mem.order(u8, ae.key_ptr.*, best_author) == .lt))
+            {
                 best = ae.value_ptr.*;
                 best_author = ae.key_ptr.*;
             }
@@ -84,7 +86,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
 
     std.mem.sort(FileOwnership, out.items, {}, struct {
         fn desc(_: void, x: FileOwnership, y: FileOwnership) bool {
-            return x.changes > y.changes;
+            if (x.changes != y.changes) return x.changes > y.changes;
+            return std.mem.order(u8, x.path, y.path) == .lt;
         }
     }.desc);
 
@@ -95,7 +98,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     }
     std.mem.sort(AuthorFiles, authors.items, {}, struct {
         fn desc(_: void, x: AuthorFiles, y: AuthorFiles) bool {
-            return x.owned_files > y.owned_files;
+            if (x.owned_files != y.owned_files) return x.owned_files > y.owned_files;
+            return std.mem.order(u8, x.author, y.author) == .lt;
         }
     }.desc);
 
@@ -134,7 +138,7 @@ test "compute: owner and share from added lines" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // alice: 89+1=90重み, bob: 9+1=10重み → share 0.9
+    // alice: weight 89+1=90; bob: weight 9+1=10; share = 0.9.
     const commits = [_]model.Commit{
         try mkCommit(a, "alice@x", "f.zig", 89),
         try mkCommit(a, "bob@x", "f.zig", 9),
@@ -153,9 +157,9 @@ test "compute: silo requires high share AND enough changes" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // solo.zig: aliceのみ3回変更 → silo
-    // fresh.zig: aliceのみ1回変更 → 変更不足でsiloでない
-    // shared.zig: alice/bob半々3回ずつ → shareが低くsiloでない
+    // solo.zig: only Alice changes it three times, so it is a silo.
+    // fresh.zig: only Alice changes it once, which is too few changes for a silo.
+    // shared.zig: Alice and Bob each change it three times, so its owner share is too low.
     var commits: std.ArrayList(model.Commit) = .empty;
     try commits.appendSlice(a, &.{
         try mkCommit(a, "alice@x", "solo.zig", 10),
@@ -182,7 +186,7 @@ test "compute: bus factor counts owners covering >50% of files" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // aliceが3ファイル、bobが1、carolが1の主オーナー → 5ファイルの過半数はalice1人 → bus factor 1
+    // Alice owns three files and Bob and Carol own one each. Alice alone covers a majority.
     const commits = [_]model.Commit{
         try mkCommit(a, "alice@x", "a1.zig", 10),
         try mkCommit(a, "alice@x", "a2.zig", 10),
@@ -194,4 +198,17 @@ test "compute: bus factor counts owners covering >50% of files" {
     try std.testing.expectEqual(@as(u32, 1), rep.bus_factor);
     try std.testing.expectEqualStrings("alice@x", rep.top_authors[0].author);
     try std.testing.expectEqual(@as(u32, 3), rep.top_authors[0].owned_files);
+}
+
+test "compute: contributor ties use author email for deterministic ownership" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const commits = [_]model.Commit{
+        try mkCommit(a, "zeta@x", "f.zig", 9),
+        try mkCommit(a, "alpha@x", "f.zig", 9),
+    };
+    const rep = try compute(a, &commits);
+    try std.testing.expectEqualStrings("alpha@x", rep.files[0].owner);
 }

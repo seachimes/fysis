@@ -2,12 +2,12 @@ const std = @import("std");
 const model = @import("model.zig");
 const Allocator = std.mem.Allocator;
 
-/// git numstat のrename表記を新パスに正規化する。
+/// Normalize git numstat rename notation to the new path.
 ///   "src/{old => new}/f.zig" -> "src/new/f.zig"
 ///   "old.zig => new.zig"     -> "new.zig"
 ///   "src/{ => sub}/f.zig"    -> "src/sub/f.zig"
 ///   "src/{old => }/f.zig"    -> "src/f.zig"
-/// rename でないパスは入力スライスをそのまま返す(アロケーションなし)。
+/// Return non-rename paths as the original slice without allocating.
 pub fn normalizeRename(alloc: Allocator, path: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, path, '{')) |open| {
         const close = std.mem.indexOfScalarPos(u8, path, open, '}') orelse return path;
@@ -22,7 +22,7 @@ pub fn normalizeRename(alloc: Allocator, path: []const u8) ![]const u8 {
         try out.appendSlice(alloc, new_part);
         try out.appendSlice(alloc, suffix);
         var result: []u8 = try out.toOwnedSlice(alloc);
-        // new_part が空のとき "src//f.zig" になるので "//" を潰す
+        // An empty new_part produces "src//f.zig", so collapse the doubled slash.
         if (std.mem.indexOf(u8, result, "//")) |i| {
             std.mem.copyForwards(u8, result[i..], result[i + 1 ..]);
             result = result[0 .. result.len - 1];
@@ -65,14 +65,14 @@ pub fn parseLog(alloc: Allocator, raw: []const u8) ![]model.Commit {
             };
             continue;
         }
-        if (cur == null) continue; // ヘッダ前のゴミ行は無視
+        if (cur == null) continue; // Ignore unrelated lines before the first header.
 
         var cols = std.mem.splitScalar(u8, line, '\t');
         const added_s = cols.next() orelse continue;
         _ = cols.next() orelse continue; // deleted column (no metric uses it)
         const path_raw = cols.rest();
         if (path_raw.len == 0) continue;
-        // バイナリファイルは "-" なので 0 扱い
+        // Binary files use "-" in numstat, so treat them as zero additions.
         const added = std.fmt.parseInt(u32, added_s, 10) catch 0;
         try changes.append(alloc, .{
             .path = try normalizeRename(alloc, path_raw),

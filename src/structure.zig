@@ -17,7 +17,7 @@ pub const StructureReport = struct {
     max_depth: u32,
     has_readme: bool,
     has_agent_docs: bool,
-    /// AI可読性 0-100
+    /// AI readability score from 0 to 100.
     score: u32,
 };
 
@@ -32,7 +32,10 @@ pub fn scanFiles(
 
     var out: std.ArrayList(FileInfo) = .empty;
     for (paths) |p| {
-        const bytes = dir.readFileAlloc(io, p, alloc, .limited(4 * 1024 * 1024)) catch continue;
+        const bytes = dir.readFileAlloc(io, p, alloc, .limited(4 * 1024 * 1024)) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => continue,
+        };
         const probe_len = @min(bytes.len, 1024);
         if (std.mem.indexOfScalar(u8, bytes[0..probe_len], 0) != null) continue; // binary
         var lines: u32 = 0;
@@ -67,7 +70,8 @@ pub fn assess(alloc: Allocator, files: []const FileInfo) !StructureReport {
 
     std.mem.sort(FileInfo, long.items, {}, struct {
         fn desc(_: void, x: FileInfo, y: FileInfo) bool {
-            return x.lines > y.lines;
+            if (x.lines != y.lines) return x.lines > y.lines;
+            return std.mem.order(u8, x.path, y.path) == .lt;
         }
     }.desc);
 
@@ -127,9 +131,9 @@ test "assess: penalties accumulate deterministically" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    // 4ファイル中1つが長大(ratio 0.25 → 減点 min(40, 50)=40)
-    // 平均 = (500+100+100+100)/4 = 200 → >150 で減点10
-    // READMEなし → 減点15 / agent docなし → 減点10 / 深さ2 → 減点なし
+    // One of four files is long: ratio 0.25, penalty min(40, 50) = 40.
+    // Average (500+100+100+100)/4 = 200, so the >150 penalty is 10.
+    // No README costs 15, no agent docs costs 10, and depth 2 has no penalty.
     // score = 100-40-10-15-10 = 25
     const files = [_]FileInfo{
         .{ .path = "src/god.zig", .lines = 500 },
@@ -179,6 +183,6 @@ test "assess: empty file list does not divide by zero" {
     const rep = try assess(a, &.{});
     try std.testing.expectEqual(@as(u32, 0), rep.total_files);
     try std.testing.expectEqual(@as(f64, 0), rep.avg_file_lines);
-    // README なし -15、agent doc なし -10 のみ減点
+    // Only the missing README (-15) and agent docs (-10) penalties apply.
     try std.testing.expectEqual(@as(u32, 75), rep.score);
 }
