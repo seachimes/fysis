@@ -26,7 +26,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
     try w.print("Repository Insight: {s}\n", .{ins.repo});
     try w.print("==================================================\n", .{});
 
-    try w.print("\n## Risk (hot x siloed x large)\n", .{});
+    try w.print("\n## Risk (hotness x ownership concentration x size)\n", .{});
     for (ins.risks[0..@min(top, ins.risks.len)]) |r| {
         try w.print("  {d:.2}  {s}  (owner {s} {d:.0}%, {d} lines)\n", .{
             r.risk, r.path, r.owner, r.owner_share * 100, r.lines,
@@ -155,6 +155,7 @@ test "renderText: all sections present" {
 
     try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Risk") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "Bus factor: 2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "solo.zig") != null);

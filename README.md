@@ -9,9 +9,9 @@ means for risk.
 
 ## What it reports
 
-- **Risk** — files that are hot, knowledge-siloed, and large at once
+- **Risk** — current files ranked by hotspot score, ownership concentration, and size
 - **Hotspots** — recency-weighted change frequency (90-day half-life)
-- **Ownership** — per-file owners, knowledge silos, repository bus factor
+- **Ownership** — primary owners, knowledge silos, repository bus factor
 - **Coupling** — file pairs that habitually change together
 - **AI readability** — 0-100 score: long-file ratio, dir depth, README/agent docs
 - **Team** — directory leads, active authors, collaboration pairs
@@ -49,10 +49,31 @@ without `/` matches file names at any depth (`--exclude 'CHANGELOG*'`,
 against the repository toplevel. During development, `zig build run -- <args>`
 works too.
 
+`--top` limits rows in each text section. JSON output always contains the
+complete result so downstream tools do not lose data implicitly.
+
+## Metric details
+
+- **Risk** is a continuous 0-1 score. It multiplies normalized hotspot score
+  by weighted ownership concentration and current file size; it is not a
+  threshold requiring a file to be a silo or exceed a fixed size.
+- **Ownership** weights each change by added lines plus one. A knowledge silo
+  has at least 75% owner share and at least three changes.
+- **Coupling** requires at least three co-changes and 60% confidence. Commits
+  touching more than 30 files are treated as bulk changes and ignored.
+- **Hotspots**, **Ownership**, **Coupling**, and **Team** analyze matching git
+  history and may include deleted files. **AI readability** and **Risk** use
+  files in the current working tree.
+- Excluded paths are removed before metrics are computed. A commit with no
+  remaining paths does not contribute to author or activity counts.
+- Text output summarizes primary owners and silos. JSON includes complete
+  per-file ownership data and all unrounded metric values.
+
 ## Known limitations
 
-- Author identity is the exact author email; one person committing under
-  several addresses is counted as several authors (silos are under-reported).
+- Author identity is keyed by exact author email, but reports display the git
+  author name. One person using several addresses is counted several times;
+  different people with the same name may look identical in output.
 - Paths with non-ASCII characters are shown as git's C-quoted form unless
   `core.quotepath=false` is set in git config.
 - Rename tracking applies from the rename commit onward; history under the

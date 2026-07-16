@@ -21,7 +21,7 @@ const usage =
     \\
     \\options:
     \\  --since <date>          limit history, e.g. 2025-01-01
-    \\  --top <n>               rows per section (default 10)
+    \\  --top <n>               rows per text section (default 10)
     \\  --json                  machine-readable output
     \\  --exclude <glob>        exclude paths (repeatable; '*' wildcard,
     \\                          no '/' in pattern = match file name only)

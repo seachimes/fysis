@@ -56,7 +56,7 @@ pub fn compute(
 
 // ---- tests ----
 
-test "compute: hot+siloed+large outranks hot+shared+small; deleted files excluded" {
+test "compute: hot+concentrated+large outranks hot+shared+small; deleted files excluded" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
