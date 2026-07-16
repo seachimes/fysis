@@ -11,7 +11,7 @@ pub const Insight = struct {
     pub const HistoryScope = enum { all_committed_paths, current_files };
 
     repo: []const u8,
-    history_scope: HistoryScope = .all_committed_paths,
+    history_scope: HistoryScope = .current_files,
     hotspots: []const hotspot.Hotspot,
     ownership: ownership.OwnershipReport,
     coupling: []const coupling.Pair,
@@ -375,7 +375,7 @@ test "renderText: all sections present" {
     const out = aw.written();
 
     try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "History scope: all committed paths") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Risk") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
@@ -397,7 +397,7 @@ test "renderJson: valid json with expected keys" {
     const out = aw.written();
     try std.testing.expect(std.mem.indexOf(u8, out, "\"row_limit\":10") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"all_committed_paths\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"current_files\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"risks\":") != null);
