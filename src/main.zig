@@ -39,6 +39,8 @@ const usage =
     \\Extracts decision-grade insight from a git repository:
     \\risk ranking, hotspots, knowledge silos / bus factor,
     \\change coupling, repository structure, team structure.
+    \\Structure and Risk scan Git-tracked files only;
+    \\untracked and ignored files are not included.
     \\
     \\options:
     \\  --since <date>          limit history, e.g. 2025-01-01

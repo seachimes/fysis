@@ -50,6 +50,10 @@ without `/` matches a file or directory name at any depth (`-x .claude`,
 against the repository toplevel. During development, `zig build run -- <args>`
 works too.
 
+Structure and Risk scan files currently tracked by Git. Untracked and ignored
+files are not included. A file that remains tracked is still analyzed even if a
+matching rule is later added to `.gitignore`.
+
 Text is written to stdout by default. Select Markdown or JSON with
 `-f/--format`; `--json` remains an alias for `--format json`. Use `-o/--output`
 to write to a file. When the output path is an existing directory, fysis uses
@@ -75,8 +79,9 @@ so consumers can detect truncation without guessing.
 - **Coupling** requires at least three co-changes and 60% confidence. Commits
   touching more than 30 files are treated as bulk changes and ignored.
 - **Hotspots**, **Ownership**, **Coupling**, and **Team** analyze matching git
-  history and may include deleted files. **Structure** and **Risk** use
-  files in the current working tree.
+  history and may include deleted files. **Structure** and **Risk** use only
+  files currently tracked by Git. Ignore rules do not remove paths already
+  committed to history; use `-x/--exclude` to remove them from every metric.
 - Excluded paths are removed before metrics are computed. A commit with no
   remaining paths does not contribute to author or activity counts.
 - GitHub-style authors ending in `[bot]` are ignored when human contributors
