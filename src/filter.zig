@@ -61,18 +61,21 @@ pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
     return false;
 }
 
-/// Remove excluded paths from each commit while preserving the commit itself.
-/// A commit with no remaining changes still contributes author activity to team metrics.
+/// Remove excluded paths from each commit and drop commits with no remaining changes.
 pub fn filterCommits(alloc: Allocator, commits: []model.Commit, patterns: []const []const u8) ![]model.Commit {
     if (patterns.len == 0) return commits;
-    for (commits) |*c| {
+    var filtered: std.ArrayList(model.Commit) = .empty;
+    for (commits) |c| {
         var kept: std.ArrayList(model.FileChange) = .empty;
         for (c.changes) |ch| {
             if (!isExcluded(patterns, ch.path)) try kept.append(alloc, ch);
         }
-        c.changes = try kept.toOwnedSlice(alloc);
+        if (kept.items.len == 0) continue;
+        var included = c;
+        included.changes = try kept.toOwnedSlice(alloc);
+        try filtered.append(alloc, included);
     }
-    return commits;
+    return filtered.toOwnedSlice(alloc);
 }
 
 pub fn filterPaths(alloc: Allocator, paths: []const []const u8, patterns: []const []const u8) ![]const []const u8 {
@@ -116,7 +119,7 @@ test "default excludes catch nested lockfiles" {
     try std.testing.expect(!isExcluded(&default_excludes, "src/main.zig"));
 }
 
-test "filterCommits drops changes but keeps commits" {
+test "filterCommits drops excluded changes and empty commits" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -124,12 +127,20 @@ test "filterCommits drops changes but keeps commits" {
     const changes = try a.alloc(model.FileChange, 2);
     changes[0] = .{ .path = "src/main.zig", .added = 5 };
     changes[1] = .{ .path = "Cargo.lock", .added = 500 };
-    var commits = try a.alloc(model.Commit, 1);
+    var commits = try a.alloc(model.Commit, 2);
     commits[0] = .{ .hash = "h", .author_name = "A", .author_email = "a@x", .timestamp = 0, .changes = changes };
+    commits[1] = .{
+        .hash = "lock-only",
+        .author_name = "B",
+        .author_email = "b@x",
+        .timestamp = 1,
+        .changes = &.{.{ .path = "Cargo.lock", .added = 100 }},
+    };
 
     const pats = [_][]const u8{"Cargo.lock"};
     const out = try filterCommits(a, commits, &pats);
     try std.testing.expectEqual(@as(usize, 1), out.len);
+    try std.testing.expectEqualStrings("h", out[0].hash);
     try std.testing.expectEqual(@as(usize, 1), out[0].changes.len);
     try std.testing.expectEqualStrings("src/main.zig", out[0].changes[0].path);
 }
