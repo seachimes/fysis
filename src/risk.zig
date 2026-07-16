@@ -15,14 +15,19 @@ pub const RiskEntry = struct {
 };
 
 pub fn compute(
-    alloc: Allocator,
+    result_alloc: Allocator,
+    temp_alloc: Allocator,
     hotspots: []const hotspot.Hotspot,
     own: []const ownership.FileOwnership,
     files: []const structure.FileInfo,
 ) ![]RiskEntry {
-    var own_map = std.StringHashMap(ownership.FileOwnership).init(alloc);
+    var temp_state = std.heap.ArenaAllocator.init(temp_alloc);
+    defer temp_state.deinit();
+    const temp = temp_state.allocator();
+
+    var own_map = std.StringHashMap(ownership.FileOwnership).init(temp);
     for (own) |o| try own_map.put(o.path, o);
-    var lines_map = std.StringHashMap(u32).init(alloc);
+    var lines_map = std.StringHashMap(u32).init(temp);
     for (files) |f| try lines_map.put(f.path, f.lines);
 
     var max_score: f64 = 0;
@@ -36,7 +41,7 @@ pub fn compute(
         const lines = lines_map.get(h.path) orelse continue; // Exclude files that exist only in history.
         const hot_norm: f64 = if (max_score == 0) 0 else h.score / max_score;
         const size_norm = @min(1.0, @as(f64, @floatFromInt(lines)) / 1000.0);
-        try out.append(alloc, .{
+        try out.append(result_alloc, .{
             .path = h.path,
             .risk = hot_norm * (0.4 + 0.6 * o.owner_share) * (0.4 + 0.6 * size_norm),
             .hotspot_score = h.score,
@@ -51,7 +56,7 @@ pub fn compute(
             return std.mem.order(u8, x.path, y.path) == .lt;
         }
     }.desc);
-    return out.toOwnedSlice(alloc);
+    return out.toOwnedSlice(result_alloc);
 }
 
 // ---- tests ----
@@ -76,7 +81,7 @@ test "compute: hot+concentrated+large outranks hot+shared+small; deleted files e
         .{ .path = "small.zig", .lines = 100 },
         // gone.zig is not in the working tree.
     };
-    const risks = try compute(a, &hotspots, &own, &files);
+    const risks = try compute(a, std.testing.allocator, &hotspots, &own, &files);
 
     try std.testing.expectEqual(@as(usize, 2), risks.len);
     try std.testing.expectEqualStrings("big.zig", risks[0].path);
@@ -98,6 +103,6 @@ test "compute: no hotspot present in working tree yields empty ranking" {
         .{ .path = "gone.zig", .owner = "a@x", .owner_share = 1.0, .author_count = 1, .changes = 5, .is_silo = true },
     };
     const files = [_]structure.FileInfo{};
-    const risks = try compute(a, &hotspots, &own, &files);
+    const risks = try compute(a, std.testing.allocator, &hotspots, &own, &files);
     try std.testing.expectEqual(@as(usize, 0), risks.len);
 }

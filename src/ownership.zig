@@ -27,7 +27,11 @@ pub const OwnershipReport = struct {
     top_authors: []AuthorFiles,
 };
 
-pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport {
+pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const model.Commit) !OwnershipReport {
+    var temp_state = std.heap.ArenaAllocator.init(temp_alloc);
+    defer temp_state.deinit();
+    const temp = temp_state.allocator();
+
     const AuthorIdentity = struct {
         name: []const u8,
         last_touch: i64,
@@ -40,8 +44,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     const FileAcc = struct {
         authors: std.StringHashMap(Contribution),
     };
-    var files = std.StringHashMap(FileAcc).init(alloc);
-    var identities = std.StringHashMap(AuthorIdentity).init(alloc);
+    var files = std.StringHashMap(FileAcc).init(temp);
+    var identities = std.StringHashMap(AuthorIdentity).init(temp);
 
     for (commits) |c| {
         const identity_entry = try identities.getOrPut(c.author_email);
@@ -55,7 +59,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
         for (c.changes) |ch| {
             const gop = try files.getOrPut(ch.path);
             if (!gop.found_existing) gop.value_ptr.* = .{
-                .authors = std.StringHashMap(Contribution).init(alloc),
+                .authors = std.StringHashMap(Contribution).init(temp),
             };
             const ag = try gop.value_ptr.authors.getOrPut(c.author_email);
             if (!ag.found_existing) ag.value_ptr.* = .{ .weight = 0, .changes = 0 };
@@ -65,7 +69,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     }
 
     var out: std.ArrayList(FileOwnership) = .empty;
-    var owner_files = std.StringHashMap(u32).init(alloc);
+    var owner_files = std.StringHashMap(u32).init(temp);
 
     var it = files.iterator();
     while (it.next()) |e| {
@@ -99,7 +103,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
             0
         else
             @as(f64, @floatFromInt(best)) / @as(f64, @floatFromInt(total));
-        try out.append(alloc, .{
+        try out.append(result_alloc, .{
             .path = e.key_ptr.*,
             .owner = identities.get(best_email).?.name,
             .owner_share = share,
@@ -122,7 +126,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     var authors: std.ArrayList(AuthorFiles) = .empty;
     var oit = owner_files.iterator();
     while (oit.next()) |e| {
-        try authors.append(alloc, .{
+        try authors.append(result_alloc, .{
             .author = identities.get(e.key_ptr.*).?.name,
             .owned_files = e.value_ptr.*,
         });
@@ -144,9 +148,9 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     }
 
     return .{
-        .files = try out.toOwnedSlice(alloc),
+        .files = try out.toOwnedSlice(result_alloc),
         .bus_factor = bus,
-        .top_authors = try authors.toOwnedSlice(alloc),
+        .top_authors = try authors.toOwnedSlice(result_alloc),
     };
 }
 
@@ -178,7 +182,7 @@ test "compute: owner and share from added lines" {
         try mkCommit(a, "alice@x", "f.zig", 89),
         try mkCommit(a, "bob@x", "f.zig", 9),
     };
-    const rep = try compute(a, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits);
     try std.testing.expectEqual(@as(usize, 1), rep.files.len);
     const f = rep.files[0];
     try std.testing.expectEqualStrings("alice@x", f.owner);
@@ -208,7 +212,7 @@ test "compute: silo requires high share AND enough changes" {
         try mkCommit(a, "alice@x", "shared.zig", 10),
         try mkCommit(a, "bob@x", "shared.zig", 10),
     });
-    const rep = try compute(a, commits.items);
+    const rep = try compute(a, std.testing.allocator, commits.items);
     for (rep.files) |f| {
         if (std.mem.eql(u8, f.path, "solo.zig")) try std.testing.expect(f.is_silo);
         if (std.mem.eql(u8, f.path, "fresh.zig")) try std.testing.expect(!f.is_silo);
@@ -229,7 +233,7 @@ test "compute: bus factor counts owners covering >50% of files" {
         try mkCommit(a, "bob@x", "b1.zig", 10),
         try mkCommit(a, "carol@x", "c1.zig", 10),
     };
-    const rep = try compute(a, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits);
     try std.testing.expectEqual(@as(u32, 1), rep.bus_factor);
     try std.testing.expectEqualStrings("alice@x", rep.top_authors[0].author);
     try std.testing.expectEqual(@as(u32, 3), rep.top_authors[0].owned_files);
@@ -244,7 +248,7 @@ test "compute: contributor ties use author email for deterministic ownership" {
         try mkNamedCommit(a, "Zeta", "zeta@x", "f.zig", 9),
         try mkNamedCommit(a, "Alpha", "alpha@x", "f.zig", 9),
     };
-    const rep = try compute(a, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits);
     try std.testing.expectEqualStrings("Alpha", rep.files[0].owner);
 }
 
@@ -257,7 +261,7 @@ test "compute: reports names while keeping emails as identity keys" {
         try mkNamedCommit(a, "Alex One", "one@x", "one.zig", 9),
         try mkNamedCommit(a, "Alex Two", "two@x", "two.zig", 9),
     };
-    const rep = try compute(a, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits);
     try std.testing.expectEqual(@as(u32, 2), rep.bus_factor);
     try std.testing.expectEqualStrings("Alex One", rep.files[0].owner);
     try std.testing.expectEqualStrings("Alex Two", rep.files[1].owner);
@@ -274,7 +278,7 @@ test "compute: prefers humans over bots but preserves bot-only ownership" {
         try mkNamedCommit(a, "Alice", "alice@x", "mixed.zig", 1),
         try mkNamedCommit(a, "claude[bot]", "claude[bot]@x", "generated.zig", 100),
     };
-    const rep = try compute(a, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits);
     for (rep.files) |file| {
         if (std.mem.eql(u8, file.path, "mixed.zig")) {
             try std.testing.expectEqualStrings("Alice", file.owner);

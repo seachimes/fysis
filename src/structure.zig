@@ -20,7 +20,8 @@ pub const StructureReport = struct {
 };
 
 pub fn scanFiles(
-    alloc: Allocator,
+    result_alloc: Allocator,
+    temp_alloc: Allocator,
     io: std.Io,
     repo_path: []const u8,
     paths: []const []const u8,
@@ -30,10 +31,11 @@ pub fn scanFiles(
 
     var out: std.ArrayList(FileInfo) = .empty;
     for (paths) |p| {
-        const bytes = dir.readFileAlloc(io, p, alloc, .limited(4 * 1024 * 1024)) catch |err| switch (err) {
+        const bytes = dir.readFileAlloc(io, p, temp_alloc, .limited(4 * 1024 * 1024)) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => continue,
         };
+        defer temp_alloc.free(bytes);
         const probe_len = @min(bytes.len, 1024);
         if (std.mem.indexOfScalar(u8, bytes[0..probe_len], 0) != null) continue; // binary
         var lines: u32 = 0;
@@ -41,9 +43,9 @@ pub fn scanFiles(
             if (b == '\n') lines += 1;
         }
         if (bytes.len > 0 and bytes[bytes.len - 1] != '\n') lines += 1;
-        try out.append(alloc, .{ .path = p, .lines = lines });
+        try out.append(result_alloc, .{ .path = p, .lines = lines });
     }
-    return out.toOwnedSlice(alloc);
+    return out.toOwnedSlice(result_alloc);
 }
 
 pub fn assess(alloc: Allocator, files: []const FileInfo) !StructureReport {
@@ -149,7 +151,7 @@ test "scanFiles: counts lines and skips binary" {
     try cwd.writeFile(io, .{ .sub_path = ".zig-cache/tmp-scan-test/bin.dat", .data = "\x00\x01\x02" });
 
     const paths = [_][]const u8{ "text.txt", "noeol.txt", "bin.dat", "missing.txt" };
-    const infos = try scanFiles(arena, io, tmp, &paths);
+    const infos = try scanFiles(arena, gpa, io, tmp, &paths);
     try std.testing.expectEqual(@as(usize, 2), infos.len);
     try std.testing.expectEqual(@as(u32, 3), infos[0].lines);
     try std.testing.expectEqual(@as(u32, 2), infos[1].lines);

@@ -66,21 +66,52 @@ pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
     return false;
 }
 
-/// Remove excluded paths from each commit and drop commits with no remaining changes.
-pub fn filterCommits(alloc: Allocator, commits: []model.Commit, patterns: []const []const u8) ![]model.Commit {
-    if (patterns.len == 0) return commits;
+pub const CommitFilter = struct {
+    excludes: []const []const u8 = &.{},
+    current_paths: ?[]const []const u8 = null,
+};
+
+/// Filter commit changes in one pass and drop commits with no remaining paths.
+pub fn filterCommits(
+    result_alloc: Allocator,
+    temp_alloc: Allocator,
+    commits: []model.Commit,
+    options: CommitFilter,
+) ![]model.Commit {
+    var temp_state = std.heap.ArenaAllocator.init(temp_alloc);
+    defer temp_state.deinit();
+    const temp = temp_state.allocator();
+    var current = std.StringHashMap(void).init(temp);
+    if (options.current_paths) |paths| {
+        for (paths) |path| try current.put(path, {});
+    }
+
     var filtered: std.ArrayList(model.Commit) = .empty;
-    for (commits) |c| {
+    for (commits) |commit| {
+        if (commit.changes.len == 0) continue;
+        const first_removed = for (commit.changes, 0..) |change, i| {
+            if (isExcluded(options.excludes, change.path) or
+                (options.current_paths != null and !current.contains(change.path))) break i;
+        } else null;
+
+        if (first_removed == null) {
+            try filtered.append(result_alloc, commit);
+            continue;
+        }
+
         var kept: std.ArrayList(model.FileChange) = .empty;
-        for (c.changes) |ch| {
-            if (!isExcluded(patterns, ch.path)) try kept.append(alloc, ch);
+        try kept.appendSlice(result_alloc, commit.changes[0..first_removed.?]);
+        for (commit.changes[first_removed.? + 1 ..]) |change| {
+            if (isExcluded(options.excludes, change.path)) continue;
+            if (options.current_paths != null and !current.contains(change.path)) continue;
+            try kept.append(result_alloc, change);
         }
         if (kept.items.len == 0) continue;
-        var included = c;
-        included.changes = try kept.toOwnedSlice(alloc);
-        try filtered.append(alloc, included);
+        var included = commit;
+        included.changes = try kept.toOwnedSlice(result_alloc);
+        try filtered.append(result_alloc, included);
     }
-    return filtered.toOwnedSlice(alloc);
+    return filtered.toOwnedSlice(result_alloc);
 }
 
 pub fn filterPaths(alloc: Allocator, paths: []const []const u8, patterns: []const []const u8) ![]const []const u8 {
@@ -90,29 +121,6 @@ pub fn filterPaths(alloc: Allocator, paths: []const []const u8, patterns: []cons
         if (!isExcluded(patterns, p)) try kept.append(alloc, p);
     }
     return kept.toOwnedSlice(alloc);
-}
-
-/// Keep history changes only for paths currently tracked by Git and drop empty commits.
-pub fn filterCommitsToPaths(
-    alloc: Allocator,
-    commits: []model.Commit,
-    paths: []const []const u8,
-) ![]model.Commit {
-    var current = std.StringHashMap(void).init(alloc);
-    for (paths) |path| try current.put(path, {});
-
-    var filtered: std.ArrayList(model.Commit) = .empty;
-    for (commits) |commit| {
-        var kept: std.ArrayList(model.FileChange) = .empty;
-        for (commit.changes) |change| {
-            if (current.contains(change.path)) try kept.append(alloc, change);
-        }
-        if (kept.items.len == 0) continue;
-        var included = commit;
-        included.changes = try kept.toOwnedSlice(alloc);
-        try filtered.append(alloc, included);
-    }
-    return filtered.toOwnedSlice(alloc);
 }
 
 // ---- tests ----
@@ -158,7 +166,7 @@ test "filterCommits drops excluded changes and empty commits" {
     const changes = try a.alloc(model.FileChange, 2);
     changes[0] = .{ .path = "src/main.zig", .added = 5 };
     changes[1] = .{ .path = "Cargo.lock", .added = 500 };
-    var commits = try a.alloc(model.Commit, 2);
+    var commits = try a.alloc(model.Commit, 3);
     commits[0] = .{ .hash = "h", .author_name = "A", .author_email = "a@x", .timestamp = 0, .changes = changes };
     commits[1] = .{
         .hash = "lock-only",
@@ -167,9 +175,16 @@ test "filterCommits drops excluded changes and empty commits" {
         .timestamp = 1,
         .changes = &.{.{ .path = "Cargo.lock", .added = 100 }},
     };
+    commits[2] = .{
+        .hash = "empty",
+        .author_name = "C",
+        .author_email = "c@x",
+        .timestamp = 2,
+        .changes = &.{},
+    };
 
     const pats = [_][]const u8{"Cargo.lock"};
-    const out = try filterCommits(a, commits, &pats);
+    const out = try filterCommits(a, std.testing.allocator, commits, .{ .excludes = &pats });
     try std.testing.expectEqual(@as(usize, 1), out.len);
     try std.testing.expectEqualStrings("h", out[0].hash);
     try std.testing.expectEqual(@as(usize, 1), out[0].changes.len);
@@ -188,7 +203,7 @@ test "filterPaths" {
     try std.testing.expectEqualStrings("src/main.zig", out[0]);
 }
 
-test "filterCommitsToPaths removes deleted paths and empty commits" {
+test "filterCommits removes deleted paths and empty commits" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -212,9 +227,22 @@ test "filterCommitsToPaths removes deleted paths and empty commits" {
         .changes = &.{.{ .path = "old.zig", .added = 1 }},
     };
 
-    const out = try filterCommitsToPaths(a, commits, &.{"src/current.zig"});
+    const out = try filterCommits(a, std.testing.allocator, commits, .{ .current_paths = &.{"src/current.zig"} });
     try std.testing.expectEqual(@as(usize, 1), out.len);
     try std.testing.expectEqualStrings("mixed", out[0].hash);
     try std.testing.expectEqual(@as(usize, 1), out[0].changes.len);
     try std.testing.expectEqualStrings("src/current.zig", out[0].changes[0].path);
+}
+
+test "filterCommits drops empty commits without path filters" {
+    const commits = [_]model.Commit{.{
+        .hash = "empty",
+        .author_name = "A",
+        .author_email = "a@x",
+        .timestamp = 0,
+        .changes = &.{},
+    }};
+    const out = try filterCommits(std.testing.allocator, std.testing.allocator, @constCast(&commits), .{});
+    defer std.testing.allocator.free(out);
+    try std.testing.expectEqual(@as(usize, 0), out.len);
 }

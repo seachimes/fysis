@@ -12,8 +12,12 @@ pub const Hotspot = struct {
     last_touch: i64,
 };
 
-pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) ![]Hotspot {
-    var index = std.StringHashMap(usize).init(alloc);
+pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const model.Commit, now: i64) ![]Hotspot {
+    var temp_state = std.heap.ArenaAllocator.init(temp_alloc);
+    defer temp_state.deinit();
+    const temp = temp_state.allocator();
+
+    var index = std.StringHashMap(usize).init(temp);
     var list: std.ArrayList(Hotspot) = .empty;
 
     const ln2 = std.math.ln2;
@@ -25,7 +29,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) ![]Hot
             const gop = try index.getOrPut(ch.path);
             if (!gop.found_existing) {
                 gop.value_ptr.* = list.items.len;
-                try list.append(alloc, .{
+                try list.append(result_alloc, .{
                     .path = ch.path,
                     .score = 0,
                     .changes = 0,
@@ -44,7 +48,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) ![]Hot
             return std.mem.order(u8, x.path, y.path) == .lt;
         }
     }.desc);
-    return list.toOwnedSlice(alloc);
+    return list.toOwnedSlice(result_alloc);
 }
 
 // ---- tests ----
@@ -70,7 +74,7 @@ test "compute: one change at exactly one half-life scores ~0.5" {
 
     const now: i64 = 1_000_000_000;
     const commits = [_]model.Commit{try commit1(a, now - 90 * day, "f.zig")};
-    const hs = try compute(a, &commits, now);
+    const hs = try compute(a, std.testing.allocator, &commits, now);
     try std.testing.expectEqual(@as(usize, 1), hs.len);
     try std.testing.expectApproxEqAbs(@as(f64, 0.5), hs[0].score, 0.001);
     try std.testing.expectEqual(@as(u32, 1), hs[0].changes);
@@ -89,7 +93,7 @@ test "compute: recent activity outranks stale bulk, sorted desc" {
     i = 0;
     while (i < 3) : (i += 1) try commits.append(a, try commit1(a, now - i * day, "hot.zig"));
 
-    const hs = try compute(a, commits.items, now);
+    const hs = try compute(a, std.testing.allocator, commits.items, now);
     try std.testing.expectEqual(@as(usize, 2), hs.len);
     try std.testing.expectEqualStrings("hot.zig", hs[0].path);
     try std.testing.expect(hs[0].score > hs[1].score);

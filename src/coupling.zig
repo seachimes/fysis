@@ -15,9 +15,13 @@ pub const Pair = struct {
     confidence: f64,
 };
 
-pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
-    var file_changes = std.StringHashMap(u32).init(alloc);
-    var pair_counts = std.StringHashMap(u32).init(alloc);
+pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const model.Commit) ![]Pair {
+    var temp_state = std.heap.ArenaAllocator.init(temp_alloc);
+    defer temp_state.deinit();
+    const temp = temp_state.allocator();
+
+    var file_changes = std.StringHashMap(u32).init(temp);
+    var pair_counts = std.StringHashMap(u32).init(temp);
 
     for (commits) |c| {
         if (c.changes.len > max_commit_files) continue;
@@ -28,7 +32,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
         }
         for (c.changes, 0..) |x, i| {
             for (c.changes[i + 1 ..]) |y| {
-                try pairkey.bump(alloc, &pair_counts, x.path, y.path);
+                try pairkey.bump(temp, &pair_counts, x.path, y.path);
             }
         }
     }
@@ -39,13 +43,13 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
         const co = e.value_ptr.*;
         if (co < min_support) continue;
         const pk = pairkey.split(e.key_ptr.*);
-        const a_path = pk.a;
-        const b_path = pk.b;
+        const a_path = file_changes.getKey(pk.a).?;
+        const b_path = file_changes.getKey(pk.b).?;
         const ca = file_changes.get(a_path).?;
         const cb = file_changes.get(b_path).?;
         const conf = @as(f64, @floatFromInt(co)) / @as(f64, @floatFromInt(@min(ca, cb)));
         if (conf < min_confidence) continue;
-        try out.append(alloc, .{ .a = a_path, .b = b_path, .co_changes = co, .confidence = conf });
+        try out.append(result_alloc, .{ .a = a_path, .b = b_path, .co_changes = co, .confidence = conf });
     }
     std.mem.sort(Pair, out.items, {}, struct {
         fn desc(_: void, x: Pair, y: Pair) bool {
@@ -56,7 +60,7 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) ![]Pair {
             return std.mem.order(u8, x.b, y.b) == .lt;
         }
     }.desc);
-    return out.toOwnedSlice(alloc);
+    return out.toOwnedSlice(result_alloc);
 }
 
 // ---- tests ----
@@ -85,7 +89,7 @@ test "compute: always-co-changing pair is reported with confidence 1" {
     }
     try commits.append(a, try mkCommit(a, &.{"lonely.zig"}));
 
-    const pairs = try compute(a, commits.items);
+    const pairs = try compute(a, std.testing.allocator, commits.items);
     try std.testing.expectEqual(@as(usize, 1), pairs.len);
     try std.testing.expectEqualStrings("api.zig", pairs[0].a);
     try std.testing.expectEqualStrings("api_test.zig", pairs[0].b);
@@ -101,7 +105,7 @@ test "compute: below min_support is not reported" {
     var commits: std.ArrayList(model.Commit) = .empty;
     try commits.append(a, try mkCommit(a, &.{ "x.zig", "y.zig" }));
     try commits.append(a, try mkCommit(a, &.{ "x.zig", "y.zig" }));
-    const pairs = try compute(a, commits.items);
+    const pairs = try compute(a, std.testing.allocator, commits.items);
     try std.testing.expectEqual(@as(usize, 0), pairs.len);
 }
 
@@ -120,7 +124,7 @@ test "compute: bulk commits are ignored" {
     i = 0;
     while (i < 4) : (i += 1) try commits.append(a, try mkCommit(a, big_paths.items));
 
-    const pairs = try compute(a, commits.items);
+    const pairs = try compute(a, std.testing.allocator, commits.items);
     try std.testing.expectEqual(@as(usize, 0), pairs.len);
 }
 
@@ -138,6 +142,6 @@ test "compute: high support but low confidence is filtered" {
         try commits.append(a, try mkCommit(a, &.{"a.zig"}));
         try commits.append(a, try mkCommit(a, &.{"b.zig"}));
     }
-    const pairs = try compute(a, commits.items);
+    const pairs = try compute(a, std.testing.allocator, commits.items);
     try std.testing.expectEqual(@as(usize, 0), pairs.len);
 }

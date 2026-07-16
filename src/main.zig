@@ -10,7 +10,7 @@ const risk = @import("risk.zig");
 const report = @import("report.zig");
 const filter = @import("filter.zig");
 
-const version = "0.3.0";
+const version = "0.3.1";
 
 const Format = enum {
     text,
@@ -190,22 +190,24 @@ pub fn main(init: std.process.Init) !void {
 
     const raw_files = try git.listFiles(arena, io, repo_path);
     const paths = try filter.filterPaths(arena, try git.parseFileList(arena, raw_files), excludes.items);
-    var commits = try filter.filterCommits(arena, try parse.parseLog(arena, raw_log), excludes.items);
-    if (!include_deleted) commits = try filter.filterCommitsToPaths(arena, commits, paths);
-    const infos = try structure.scanFiles(arena, io, repo_path, paths);
+    const commits = try filter.filterCommits(arena, init.gpa, try parse.parseLog(arena, raw_log), .{
+        .excludes = excludes.items,
+        .current_paths = if (include_deleted) null else paths,
+    });
+    const infos = try structure.scanFiles(arena, init.gpa, io, repo_path, paths);
     const now = std.Io.Timestamp.now(io, .real).toSeconds();
 
-    const hotspots = try hotspot.compute(arena, commits, now);
-    const own = try ownership.compute(arena, commits);
+    const hotspots = try hotspot.compute(arena, init.gpa, commits, now);
+    const own = try ownership.compute(arena, init.gpa, commits);
     const insight: report.Insight = .{
         .repo = repo_path,
         .history_scope = if (include_deleted) .all_committed_paths else .current_files,
         .hotspots = hotspots,
         .ownership = own,
-        .coupling = try coupling.compute(arena, commits),
+        .coupling = try coupling.compute(arena, init.gpa, commits),
         .structure = try structure.assess(arena, infos),
-        .team = try team.compute(arena, commits, now),
-        .risks = try risk.compute(arena, hotspots, own.files, infos),
+        .team = try team.compute(arena, init.gpa, commits, now),
+        .risks = try risk.compute(arena, init.gpa, hotspots, own.files, infos),
     };
 
     const limit: ?usize = if (all) null else top;
