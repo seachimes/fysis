@@ -10,7 +10,7 @@ const risk = @import("risk.zig");
 const report = @import("report.zig");
 const filter = @import("filter.zig");
 
-const version = "0.1.0";
+const version = "0.2.0";
 
 const Format = enum {
     text,
