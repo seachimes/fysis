@@ -47,8 +47,8 @@ const usage =
     \\  --top <n>               rows per section (default 10)
     \\  -a, --all               include all rows
     \\  --json                  alias for --format json
-    \\  --exclude <glob>        exclude paths (repeatable; '*' wildcard,
-    \\                          no '/' in pattern = match file name only)
+    \\  -x, --exclude <glob>    exclude paths (repeatable; '*' wildcard,
+    \\                          no '/' = match any path component)
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
     \\  --version               show version
     \\  -h, --help              show this help
@@ -129,8 +129,8 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--since")) {
             const v = it.next() orelse std.process.fatal("--since requires a value", .{});
             since = try arena.dupe(u8, v);
-        } else if (std.mem.eql(u8, arg, "--exclude")) {
-            const v = it.next() orelse std.process.fatal("--exclude requires a value", .{});
+        } else if (std.mem.eql(u8, arg, "--exclude") or std.mem.eql(u8, arg, "-x")) {
+            const v = it.next() orelse std.process.fatal("{s} requires a value", .{arg});
             try excludes.append(arena, try arena.dupe(u8, v));
         } else if (std.mem.eql(u8, arg, "--no-default-excludes")) {
             use_default_excludes = false;

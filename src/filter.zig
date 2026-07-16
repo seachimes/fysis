@@ -51,12 +51,17 @@ pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
     return p == pattern.len;
 }
 
-/// Match patterns without `/` against the basename and other patterns against the full path.
+/// Match patterns without `/` against each path component and other patterns against the full path.
 pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
-    const base = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
     for (patterns) |pat| {
-        const target = if (std.mem.indexOfScalar(u8, pat, '/') != null) path else base;
-        if (matchGlob(pat, target)) return true;
+        if (std.mem.indexOfScalar(u8, pat, '/') != null) {
+            if (matchGlob(pat, path)) return true;
+            continue;
+        }
+        var components = std.mem.splitScalar(u8, path, '/');
+        while (components.next()) |component| {
+            if (matchGlob(pat, component)) return true;
+        }
     }
     return false;
 }
@@ -101,12 +106,15 @@ test "matchGlob: literals and stars" {
     try std.testing.expect(matchGlob("", ""));
 }
 
-test "isExcluded: basename rule vs path rule" {
-    const pats = [_][]const u8{ "Cargo.lock", "dist/*", "*.min.js" };
-    // Patterns without '/' apply to basenames at any depth.
+test "isExcluded: path component rule vs full path rule" {
+    const pats = [_][]const u8{ "Cargo.lock", ".agents", "dist/*", "*.min.js" };
+    // Patterns without '/' apply to path components at any depth.
     try std.testing.expect(isExcluded(&pats, "sub/dir/Cargo.lock"));
     try std.testing.expect(isExcluded(&pats, "Cargo.lock"));
     try std.testing.expect(!isExcluded(&pats, "src/Cargo.lock.bak"));
+    try std.testing.expect(isExcluded(&pats, ".agents/skills/review.md"));
+    try std.testing.expect(isExcluded(&pats, "nested/.agents/config.json"));
+    try std.testing.expect(!isExcluded(&pats, ".agents.md"));
     // Patterns with '/' apply to the full path.
     try std.testing.expect(isExcluded(&pats, "dist/app.js"));
     try std.testing.expect(!isExcluded(&pats, "src/dist.js"));
