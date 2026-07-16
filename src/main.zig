@@ -9,6 +9,7 @@ const team = @import("team.zig");
 const risk = @import("risk.zig");
 const report = @import("report.zig");
 const filter = @import("filter.zig");
+const progress = @import("progress.zig");
 
 const version = "0.3.1";
 
@@ -53,6 +54,7 @@ const usage =
     \\                          no '/' = match any path component)
     \\  --include-deleted       include deleted and renamed paths in history
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
+    \\  -q, --quiet             hide analysis progress
     \\  --version               show version
     \\  -h, --help              show this help
     \\
@@ -104,6 +106,7 @@ pub fn main(init: std.process.Init) !void {
     var format_set = false;
     var output: ?[]const u8 = null;
     var use_default_excludes = true;
+    var quiet = false;
     var current_only = false;
     var include_deleted = false;
     var excludes: std.ArrayList([]const u8) = .empty;
@@ -139,6 +142,8 @@ pub fn main(init: std.process.Init) !void {
             try excludes.append(arena, try arena.dupe(u8, v));
         } else if (std.mem.eql(u8, arg, "--no-default-excludes")) {
             use_default_excludes = false;
+        } else if (std.mem.eql(u8, arg, "--quiet") or std.mem.eql(u8, arg, "-q")) {
+            quiet = true;
         } else if (std.mem.eql(u8, arg, "--current-only")) {
             current_only = true;
         } else if (std.mem.eql(u8, arg, "--include-deleted")) {
@@ -182,6 +187,9 @@ pub fn main(init: std.process.Init) !void {
         else => |e| return e,
     };
 
+    var analysis_progress = progress.AnalysisProgress.start(io, !quiet);
+    defer analysis_progress.stop();
+
     const raw_log = git.readLog(arena, io, repo_path, since) catch |err| switch (err) {
         error.GitFailed => std.process.fatal("git log failed in '{s}' (empty repository?)", .{repo_path}),
         else => |e| return e,
@@ -209,6 +217,7 @@ pub fn main(init: std.process.Init) !void {
         .team = try team.compute(arena, init.gpa, commits, now),
         .risks = try risk.compute(arena, init.gpa, hotspots, own.files, infos),
     };
+    analysis_progress.stop();
 
     const limit: ?usize = if (all) null else top;
     var buf: [8192]u8 = undefined;
@@ -240,6 +249,7 @@ test {
     _ = @import("pairkey.zig");
     _ = @import("filter.zig");
     _ = @import("identity.zig");
+    _ = @import("progress.zig");
 }
 
 test "Format.parse accepts documented formats and alias" {

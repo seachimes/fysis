@@ -37,7 +37,7 @@ Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
 
     fysis [repo_path] [-f text|markdown|json] [-o <path>]
           [--top 10 | --all] [--since 2025-01-01]
-          [-x <glob>] [--include-deleted] [--no-default-excludes]
+          [-x <glob>] [--include-deleted] [--no-default-excludes] [--quiet]
 
 Lockfiles (Cargo.lock, package-lock.json, yarn.lock, go.sum, ...) are
 excluded from all metrics by default — they are generated churn, not
@@ -49,6 +49,9 @@ without `/` matches a file or directory name at any depth (`-x .claude`,
 `repo_path` may be any directory inside a repository; analysis always runs
 against the repository toplevel. During development, `zig build run -- <args>`
 works too.
+
+Interactive terminals show elapsed analysis time on stderr. The status is
+automatically hidden for pipes and CI, and can be disabled with `-q/--quiet`.
 
 Structure and Risk scan files currently tracked by Git. Untracked and ignored
 files are not included. A file that remains tracked is still analyzed even if a
