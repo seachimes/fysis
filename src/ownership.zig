@@ -7,7 +7,7 @@ pub const silo_min_changes: u32 = 3;
 
 pub const FileOwnership = struct {
     path: []const u8,
-    /// Author email of the largest contributor.
+    /// Display name of the largest contributor.
     owner: []const u8,
     owner_share: f64,
     author_count: u32,
@@ -27,13 +27,22 @@ pub const OwnershipReport = struct {
 };
 
 pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport {
+    const AuthorIdentity = struct {
+        name: []const u8,
+        last_touch: i64,
+    };
     const FileAcc = struct {
         authors: std.StringHashMap(u64),
         changes: u32,
     };
     var files = std.StringHashMap(FileAcc).init(alloc);
+    var identities = std.StringHashMap(AuthorIdentity).init(alloc);
 
     for (commits) |c| {
+        const identity = try identities.getOrPut(c.author_email);
+        if (!identity.found_existing or identity.value_ptr.last_touch < c.timestamp) {
+            identity.value_ptr.* = .{ .name = c.author_name, .last_touch = c.timestamp };
+        }
         for (c.changes) |ch| {
             const gop = try files.getOrPut(ch.path);
             if (!gop.found_existing) gop.value_ptr.* = .{
@@ -54,17 +63,17 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     while (it.next()) |e| {
         var total: u64 = 0;
         var best: u64 = 0;
-        var best_author: []const u8 = "";
+        var best_email: []const u8 = "";
         var count: u32 = 0;
         var ait = e.value_ptr.authors.iterator();
         while (ait.next()) |ae| {
             total += ae.value_ptr.*;
             count += 1;
             if (ae.value_ptr.* > best or
-                (ae.value_ptr.* == best and std.mem.order(u8, ae.key_ptr.*, best_author) == .lt))
+                (ae.value_ptr.* == best and std.mem.order(u8, ae.key_ptr.*, best_email) == .lt))
             {
                 best = ae.value_ptr.*;
-                best_author = ae.key_ptr.*;
+                best_email = ae.key_ptr.*;
             }
         }
         const share: f64 = if (total == 0)
@@ -73,13 +82,13 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
             @as(f64, @floatFromInt(best)) / @as(f64, @floatFromInt(total));
         try out.append(alloc, .{
             .path = e.key_ptr.*,
-            .owner = best_author,
+            .owner = identities.get(best_email).?.name,
             .owner_share = share,
             .author_count = count,
             .changes = e.value_ptr.changes,
             .is_silo = share >= silo_share_threshold and e.value_ptr.changes >= silo_min_changes,
         });
-        const og = try owner_files.getOrPut(best_author);
+        const og = try owner_files.getOrPut(best_email);
         if (!og.found_existing) og.value_ptr.* = 0;
         og.value_ptr.* += 1;
     }
@@ -94,7 +103,10 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     var authors: std.ArrayList(AuthorFiles) = .empty;
     var oit = owner_files.iterator();
     while (oit.next()) |e| {
-        try authors.append(alloc, .{ .author = e.key_ptr.*, .owned_files = e.value_ptr.* });
+        try authors.append(alloc, .{
+            .author = identities.get(e.key_ptr.*).?.name,
+            .owned_files = e.value_ptr.*,
+        });
     }
     std.mem.sort(AuthorFiles, authors.items, {}, struct {
         fn desc(_: void, x: AuthorFiles, y: AuthorFiles) bool {
@@ -122,11 +134,15 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
 // ---- tests ----
 
 fn mkCommit(a: Allocator, email: []const u8, path: []const u8, added: u32) !model.Commit {
+    return mkNamedCommit(a, email, email, path, added);
+}
+
+fn mkNamedCommit(a: Allocator, name: []const u8, email: []const u8, path: []const u8, added: u32) !model.Commit {
     const changes = try a.alloc(model.FileChange, 1);
     changes[0] = .{ .path = path, .added = added };
     return .{
         .hash = "h",
-        .author_name = email,
+        .author_name = name,
         .author_email = email,
         .timestamp = 0,
         .changes = changes,
@@ -206,9 +222,24 @@ test "compute: contributor ties use author email for deterministic ownership" {
     const a = arena.allocator();
 
     const commits = [_]model.Commit{
-        try mkCommit(a, "zeta@x", "f.zig", 9),
-        try mkCommit(a, "alpha@x", "f.zig", 9),
+        try mkNamedCommit(a, "Zeta", "zeta@x", "f.zig", 9),
+        try mkNamedCommit(a, "Alpha", "alpha@x", "f.zig", 9),
     };
     const rep = try compute(a, &commits);
-    try std.testing.expectEqualStrings("alpha@x", rep.files[0].owner);
+    try std.testing.expectEqualStrings("Alpha", rep.files[0].owner);
+}
+
+test "compute: reports names while keeping emails as identity keys" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const commits = [_]model.Commit{
+        try mkNamedCommit(a, "Alex One", "one@x", "one.zig", 9),
+        try mkNamedCommit(a, "Alex Two", "two@x", "two.zig", 9),
+    };
+    const rep = try compute(a, &commits);
+    try std.testing.expectEqual(@as(u32, 2), rep.bus_factor);
+    try std.testing.expectEqualStrings("Alex One", rep.files[0].owner);
+    try std.testing.expectEqualStrings("Alex Two", rep.files[1].owner);
 }

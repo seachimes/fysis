@@ -31,7 +31,15 @@ fn topDir(path: []const u8) []const u8 {
 }
 
 pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamReport {
-    var last_seen = std.StringHashMap(i64).init(alloc); // author -> latest commit timestamp
+    const AuthorActivity = struct {
+        name: []const u8,
+        timestamp: i64,
+    };
+    const DirLead = struct {
+        email: []const u8,
+        commits: u32,
+    };
+    var last_seen = std.StringHashMap(AuthorActivity).init(alloc);
     // "dir\x00author" -> commit count; dir -> total commit count
     var dir_author = std.StringHashMap(u32).init(alloc);
     var dir_total = std.StringHashMap(u32).init(alloc);
@@ -40,7 +48,9 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
 
     for (commits) |c| {
         const ls = try last_seen.getOrPut(c.author_email);
-        if (!ls.found_existing or ls.value_ptr.* < c.timestamp) ls.value_ptr.* = c.timestamp;
+        if (!ls.found_existing or ls.value_ptr.timestamp < c.timestamp) {
+            ls.value_ptr.* = .{ .name = c.author_name, .timestamp = c.timestamp };
+        }
 
         var seen_dirs = std.StringHashMap(void).init(alloc);
         for (c.changes) |ch| {
@@ -59,27 +69,32 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
     }
 
     // Most frequent author in each directory.
-    var best = std.StringHashMap(DirOwner).init(alloc);
+    var best = std.StringHashMap(DirLead).init(alloc);
     var dit = dir_author.iterator();
     while (dit.next()) |e| {
         const pk = pairkey.split(e.key_ptr.*);
         const dir = pk.a;
-        const author = pk.b;
+        const email = pk.b;
         const count = e.value_ptr.*;
         const g = try best.getOrPut(dir);
         if (!g.found_existing or g.value_ptr.commits < count or
-            (g.value_ptr.commits == count and std.mem.order(u8, author, g.value_ptr.author) == .lt))
+            (g.value_ptr.commits == count and std.mem.order(u8, email, g.value_ptr.email) == .lt))
         {
-            g.value_ptr.* = .{ .dir = dir, .author = author, .commits = count, .share = 0 };
+            g.value_ptr.* = .{ .email = email, .commits = count };
         }
     }
     var owners: std.ArrayList(DirOwner) = .empty;
     var bit = best.iterator();
     while (bit.next()) |e| {
-        var o = e.value_ptr.*;
-        const total = dir_total.get(o.dir).?;
-        o.share = @as(f64, @floatFromInt(o.commits)) / @as(f64, @floatFromInt(total));
-        try owners.append(alloc, o);
+        const lead = e.value_ptr.*;
+        const dir = e.key_ptr.*;
+        const total = dir_total.get(dir).?;
+        try owners.append(alloc, .{
+            .dir = dir,
+            .author = last_seen.get(lead.email).?.name,
+            .commits = lead.commits,
+            .share = @as(f64, @floatFromInt(lead.commits)) / @as(f64, @floatFromInt(total)),
+        });
     }
     std.mem.sort(DirOwner, owners.items, {}, struct {
         fn asc(_: void, x: DirOwner, y: DirOwner) bool {
@@ -110,8 +125,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
     while (pit.next()) |e| {
         const pk = pairkey.split(e.key_ptr.*);
         try collabs.append(alloc, .{
-            .a = pk.a,
-            .b = pk.b,
+            .a = last_seen.get(pk.a).?.name,
+            .b = last_seen.get(pk.b).?.name,
             .shared_files = e.value_ptr.*,
         });
     }
@@ -127,8 +142,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
     // Author activity.
     var active: u32 = 0;
     var lit = last_seen.valueIterator();
-    while (lit.next()) |ts| {
-        if (now - ts.* <= active_window_days * 86400) active += 1;
+    while (lit.next()) |activity| {
+        if (now - activity.timestamp <= active_window_days * 86400) active += 1;
     }
 
     return .{
@@ -144,11 +159,15 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit, now: i64) !TeamR
 const day: i64 = 86400;
 
 fn mkCommit(a: Allocator, email: []const u8, path: []const u8, ts: i64) !model.Commit {
+    return mkNamedCommit(a, email, email, path, ts);
+}
+
+fn mkNamedCommit(a: Allocator, name: []const u8, email: []const u8, path: []const u8, ts: i64) !model.Commit {
     const changes = try a.alloc(model.FileChange, 1);
     changes[0] = .{ .path = path, .added = 1 };
     return .{
         .hash = "h",
-        .author_name = email,
+        .author_name = name,
         .author_email = email,
         .timestamp = ts,
         .changes = changes,
@@ -197,9 +216,25 @@ test "compute: directory lead ties use author email for deterministic ownership"
     const a = arena.allocator();
 
     const commits = [_]model.Commit{
-        try mkCommit(a, "zeta@x", "src/a.zig", 1),
-        try mkCommit(a, "alpha@x", "src/b.zig", 2),
+        try mkNamedCommit(a, "Zeta", "zeta@x", "src/a.zig", 1),
+        try mkNamedCommit(a, "Alpha", "alpha@x", "src/b.zig", 2),
     };
     const rep = try compute(a, &commits, 2);
-    try std.testing.expectEqualStrings("alpha@x", rep.dir_owners[0].author);
+    try std.testing.expectEqualStrings("Alpha", rep.dir_owners[0].author);
+}
+
+test "compute: reports author names without merging email identities" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const commits = [_]model.Commit{
+        try mkNamedCommit(a, "Alice", "alice@x", "src/app.zig", 1),
+        try mkNamedCommit(a, "Bob", "bob@x", "src/app.zig", 2),
+    };
+    const rep = try compute(a, &commits, 2);
+    try std.testing.expectEqual(@as(u32, 2), rep.author_count);
+    try std.testing.expectEqualStrings("Alice", rep.dir_owners[0].author);
+    try std.testing.expectEqualStrings("Alice", rep.collaborations[0].a);
+    try std.testing.expectEqualStrings("Bob", rep.collaborations[0].b);
 }
