@@ -132,4 +132,5 @@ test {
     _ = @import("report.zig");
     _ = @import("pairkey.zig");
     _ = @import("filter.zig");
+    _ = @import("identity.zig");
 }

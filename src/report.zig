@@ -89,7 +89,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
     try w.print("  Directory leads:\n", .{});
     for (t.dir_owners[0..@min(top, t.dir_owners.len)]) |o| {
         try w.print("    {s}/  {s} ({d:.0}% of {d} commits)\n", .{
-            o.dir, o.author, o.share * 100, o.commits,
+            o.dir, o.author, o.share * 100, o.total_commits,
         });
     }
     try w.print("  Collaboration pairs:\n", .{});
@@ -134,7 +134,7 @@ fn sampleInsight() Insight {
             .author_count = 3,
             .active_authors_90d = 2,
             .dir_owners = @constCast(&[_]team.DirOwner{
-                .{ .dir = "src", .author = "alice@x", .commits = 12, .share = 0.8 },
+                .{ .dir = "src", .author = "alice@x", .commits = 12, .total_commits = 15, .share = 0.8 },
             }),
             .collaborations = @constCast(&[_]team.Collaboration{
                 .{ .a = "alice@x", .b = "bob@x", .shared_files = 4 },
@@ -162,6 +162,7 @@ test "renderText: all sections present" {
     try std.testing.expect(std.mem.indexOf(u8, out, "## Coupling") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "AI readability: 90/100") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "80% of 15 commits") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "alice@x") != null);
 }
 

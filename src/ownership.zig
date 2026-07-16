@@ -1,4 +1,5 @@
 const std = @import("std");
+const author_identity = @import("identity.zig");
 const model = @import("model.zig");
 const Allocator = std.mem.Allocator;
 
@@ -30,29 +31,36 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
     const AuthorIdentity = struct {
         name: []const u8,
         last_touch: i64,
+        is_bot: bool,
+    };
+    const Contribution = struct {
+        weight: u64,
+        changes: u32,
     };
     const FileAcc = struct {
-        authors: std.StringHashMap(u64),
-        changes: u32,
+        authors: std.StringHashMap(Contribution),
     };
     var files = std.StringHashMap(FileAcc).init(alloc);
     var identities = std.StringHashMap(AuthorIdentity).init(alloc);
 
     for (commits) |c| {
-        const identity = try identities.getOrPut(c.author_email);
-        if (!identity.found_existing or identity.value_ptr.last_touch < c.timestamp) {
-            identity.value_ptr.* = .{ .name = c.author_name, .last_touch = c.timestamp };
+        const identity_entry = try identities.getOrPut(c.author_email);
+        if (!identity_entry.found_existing or identity_entry.value_ptr.last_touch < c.timestamp) {
+            identity_entry.value_ptr.* = .{
+                .name = c.author_name,
+                .last_touch = c.timestamp,
+                .is_bot = author_identity.isBot(c.author_name, c.author_email),
+            };
         }
         for (c.changes) |ch| {
             const gop = try files.getOrPut(ch.path);
             if (!gop.found_existing) gop.value_ptr.* = .{
-                .authors = std.StringHashMap(u64).init(alloc),
-                .changes = 0,
+                .authors = std.StringHashMap(Contribution).init(alloc),
             };
-            gop.value_ptr.changes += 1;
             const ag = try gop.value_ptr.authors.getOrPut(c.author_email);
-            if (!ag.found_existing) ag.value_ptr.* = 0;
-            ag.value_ptr.* += @as(u64, ch.added) + 1;
+            if (!ag.found_existing) ag.value_ptr.* = .{ .weight = 0, .changes = 0 };
+            ag.value_ptr.weight += @as(u64, ch.added) + 1;
+            ag.value_ptr.changes += 1;
         }
     }
 
@@ -65,14 +73,25 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
         var best: u64 = 0;
         var best_email: []const u8 = "";
         var count: u32 = 0;
+        var changes: u32 = 0;
+        var has_human = false;
+        var human_it = e.value_ptr.authors.keyIterator();
+        while (human_it.next()) |email| {
+            if (!identities.get(email.*).?.is_bot) {
+                has_human = true;
+                break;
+            }
+        }
         var ait = e.value_ptr.authors.iterator();
         while (ait.next()) |ae| {
-            total += ae.value_ptr.*;
+            if (has_human and identities.get(ae.key_ptr.*).?.is_bot) continue;
+            total += ae.value_ptr.weight;
+            changes += ae.value_ptr.changes;
             count += 1;
-            if (ae.value_ptr.* > best or
-                (ae.value_ptr.* == best and std.mem.order(u8, ae.key_ptr.*, best_email) == .lt))
+            if (ae.value_ptr.weight > best or
+                (ae.value_ptr.weight == best and std.mem.order(u8, ae.key_ptr.*, best_email) == .lt))
             {
-                best = ae.value_ptr.*;
+                best = ae.value_ptr.weight;
                 best_email = ae.key_ptr.*;
             }
         }
@@ -85,8 +104,8 @@ pub fn compute(alloc: Allocator, commits: []const model.Commit) !OwnershipReport
             .owner = identities.get(best_email).?.name,
             .owner_share = share,
             .author_count = count,
-            .changes = e.value_ptr.changes,
-            .is_silo = share >= silo_share_threshold and e.value_ptr.changes >= silo_min_changes,
+            .changes = changes,
+            .is_silo = share >= silo_share_threshold and changes >= silo_min_changes,
         });
         const og = try owner_files.getOrPut(best_email);
         if (!og.found_existing) og.value_ptr.* = 0;
@@ -242,4 +261,29 @@ test "compute: reports names while keeping emails as identity keys" {
     try std.testing.expectEqual(@as(u32, 2), rep.bus_factor);
     try std.testing.expectEqualStrings("Alex One", rep.files[0].owner);
     try std.testing.expectEqualStrings("Alex Two", rep.files[1].owner);
+}
+
+test "compute: prefers humans over bots but preserves bot-only ownership" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const commits = [_]model.Commit{
+        try mkNamedCommit(a, "claude[bot]", "claude[bot]@x", "mixed.zig", 100),
+        try mkNamedCommit(a, "claude[bot]", "claude[bot]@x", "mixed.zig", 100),
+        try mkNamedCommit(a, "Alice", "alice@x", "mixed.zig", 1),
+        try mkNamedCommit(a, "claude[bot]", "claude[bot]@x", "generated.zig", 100),
+    };
+    const rep = try compute(a, &commits);
+    for (rep.files) |file| {
+        if (std.mem.eql(u8, file.path, "mixed.zig")) {
+            try std.testing.expectEqualStrings("Alice", file.owner);
+            try std.testing.expectEqual(@as(u32, 1), file.author_count);
+            try std.testing.expectEqual(@as(u32, 1), file.changes);
+            try std.testing.expectApproxEqAbs(@as(f64, 1), file.owner_share, 0.0001);
+        } else if (std.mem.eql(u8, file.path, "generated.zig")) {
+            try std.testing.expectEqualStrings("claude[bot]", file.owner);
+            try std.testing.expectEqual(@as(u32, 1), file.author_count);
+        }
+    }
 }

@@ -66,6 +66,9 @@ complete result so downstream tools do not lose data implicitly.
   files in the current working tree.
 - Excluded paths are removed before metrics are computed. A commit with no
   remaining paths does not contribute to author or activity counts.
+- GitHub-style authors ending in `[bot]` are ignored when human contributors
+  exist at the same scope. Bot-only files, directories, and repositories keep
+  their bot ownership instead of becoming unowned.
 - Text output summarizes primary owners and silos. JSON includes complete
   per-file ownership data and all unrounded metric values.
 
