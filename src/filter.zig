@@ -92,6 +92,29 @@ pub fn filterPaths(alloc: Allocator, paths: []const []const u8, patterns: []cons
     return kept.toOwnedSlice(alloc);
 }
 
+/// Keep history changes only for paths currently tracked by Git and drop empty commits.
+pub fn filterCommitsToPaths(
+    alloc: Allocator,
+    commits: []model.Commit,
+    paths: []const []const u8,
+) ![]model.Commit {
+    var current = std.StringHashMap(void).init(alloc);
+    for (paths) |path| try current.put(path, {});
+
+    var filtered: std.ArrayList(model.Commit) = .empty;
+    for (commits) |commit| {
+        var kept: std.ArrayList(model.FileChange) = .empty;
+        for (commit.changes) |change| {
+            if (current.contains(change.path)) try kept.append(alloc, change);
+        }
+        if (kept.items.len == 0) continue;
+        var included = commit;
+        included.changes = try kept.toOwnedSlice(alloc);
+        try filtered.append(alloc, included);
+    }
+    return filtered.toOwnedSlice(alloc);
+}
+
 // ---- tests ----
 
 test "matchGlob: literals and stars" {
@@ -163,4 +186,35 @@ test "filterPaths" {
     const out = try filterPaths(a, &paths, &pats);
     try std.testing.expectEqual(@as(usize, 1), out.len);
     try std.testing.expectEqualStrings("src/main.zig", out[0]);
+}
+
+test "filterCommitsToPaths removes deleted paths and empty commits" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var commits = try a.alloc(model.Commit, 2);
+    commits[0] = .{
+        .hash = "mixed",
+        .author_name = "A",
+        .author_email = "a@x",
+        .timestamp = 0,
+        .changes = &.{
+            .{ .path = "src/current.zig", .added = 1 },
+            .{ .path = "src/deleted.zig", .added = 1 },
+        },
+    };
+    commits[1] = .{
+        .hash = "deleted-only",
+        .author_name = "B",
+        .author_email = "b@x",
+        .timestamp = 1,
+        .changes = &.{.{ .path = "old.zig", .added = 1 }},
+    };
+
+    const out = try filterCommitsToPaths(a, commits, &.{"src/current.zig"});
+    try std.testing.expectEqual(@as(usize, 1), out.len);
+    try std.testing.expectEqualStrings("mixed", out[0].hash);
+    try std.testing.expectEqual(@as(usize, 1), out[0].changes.len);
+    try std.testing.expectEqualStrings("src/current.zig", out[0].changes[0].path);
 }

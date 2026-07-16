@@ -10,7 +10,7 @@ const risk = @import("risk.zig");
 const report = @import("report.zig");
 const filter = @import("filter.zig");
 
-const version = "0.2.0";
+const version = "0.2.1";
 
 const Format = enum {
     text,
@@ -51,6 +51,7 @@ const usage =
     \\  --json                  alias for --format json
     \\  -x, --exclude <glob>    exclude paths (repeatable; '*' wildcard,
     \\                          no '/' = match any path component)
+    \\  --current-only          exclude deleted and renamed paths from history
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
     \\  --version               show version
     \\  -h, --help              show this help
@@ -103,6 +104,7 @@ pub fn main(init: std.process.Init) !void {
     var format_set = false;
     var output: ?[]const u8 = null;
     var use_default_excludes = true;
+    var current_only = false;
     var excludes: std.ArrayList([]const u8) = .empty;
     var repo_path_set = false;
 
@@ -136,6 +138,8 @@ pub fn main(init: std.process.Init) !void {
             try excludes.append(arena, try arena.dupe(u8, v));
         } else if (std.mem.eql(u8, arg, "--no-default-excludes")) {
             use_default_excludes = false;
+        } else if (std.mem.eql(u8, arg, "--current-only")) {
+            current_only = true;
         } else if (std.mem.eql(u8, arg, "--top")) {
             const v = it.next() orelse std.process.fatal("--top requires a value", .{});
             top = std.fmt.parseInt(usize, v, 10) catch
@@ -178,9 +182,10 @@ pub fn main(init: std.process.Init) !void {
     };
     if (use_default_excludes) try excludes.appendSlice(arena, &filter.default_excludes);
 
-    const commits = try filter.filterCommits(arena, try parse.parseLog(arena, raw_log), excludes.items);
     const raw_files = try git.listFiles(arena, io, repo_path);
     const paths = try filter.filterPaths(arena, try git.parseFileList(arena, raw_files), excludes.items);
+    var commits = try filter.filterCommits(arena, try parse.parseLog(arena, raw_log), excludes.items);
+    if (current_only) commits = try filter.filterCommitsToPaths(arena, commits, paths);
     const infos = try structure.scanFiles(arena, io, repo_path, paths);
     const now = std.Io.Timestamp.now(io, .real).toSeconds();
 
@@ -188,6 +193,7 @@ pub fn main(init: std.process.Init) !void {
     const own = try ownership.compute(arena, commits);
     const insight: report.Insight = .{
         .repo = repo_path,
+        .history_scope = if (current_only) .current_files else .all_committed_paths,
         .hotspots = hotspots,
         .ownership = own,
         .coupling = try coupling.compute(arena, commits),

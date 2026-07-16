@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.2.0`.
+`FYSIS_VERSION=0.2.1`.
 
 ### From source
 
@@ -37,7 +37,7 @@ Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
 
     fysis [repo_path] [-f text|markdown|json] [-o <path>]
           [--top 10 | --all] [--since 2025-01-01]
-          [-x <glob>] [--no-default-excludes]
+          [-x <glob>] [--current-only] [--no-default-excludes]
 
 Lockfiles (Cargo.lock, package-lock.json, yarn.lock, go.sum, ...) are
 excluded from all metrics by default — they are generated churn, not
@@ -68,6 +68,7 @@ so consumers can detect truncation without guessing.
     fysis . -f markdown -o .
     fysis . -f json --all -o report.json
     fysis . -x .claude -x .agents
+    fysis . --current-only
 
 ## Metric details
 
@@ -81,7 +82,8 @@ so consumers can detect truncation without guessing.
 - **Hotspots**, **Ownership**, **Coupling**, and **Team** analyze matching git
   history and may include deleted files. **Structure** and **Risk** use only
   files currently tracked by Git. Ignore rules do not remove paths already
-  committed to history; use `-x/--exclude` to remove them from every metric.
+  committed to history; use `--current-only` to limit history metrics to current
+  files, or `-x/--exclude` to remove matching paths from every metric.
 - Excluded paths are removed before metrics are computed. A commit with no
   remaining paths does not contribute to author or activity counts.
 - GitHub-style authors ending in `[bot]` are ignored when human contributors

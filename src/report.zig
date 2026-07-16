@@ -8,7 +8,10 @@ const risk = @import("risk.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Insight = struct {
+    pub const HistoryScope = enum { all_committed_paths, current_files };
+
     repo: []const u8,
+    history_scope: HistoryScope = .all_committed_paths,
     hotspots: []const hotspot.Hotspot,
     ownership: ownership.OwnershipReport,
     coupling: []const coupling.Pair,
@@ -45,6 +48,7 @@ pub fn renderJson(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     const meta = .{
         .row_limit = limit,
         .complete = !isTruncated(ins, limit),
+        .history_scope = ins.history_scope,
         .totals = .{
             .risks = ins.risks.len,
             .hotspots = ins.hotspots.len,
@@ -97,6 +101,10 @@ fn textTruncation(w: *std.Io.Writer, indent: []const u8, shown: usize, total: us
 
 pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     try w.print("Repository Insight: {s}\n", .{ins.repo});
+    try w.print("History scope: {s}\n", .{switch (ins.history_scope) {
+        .all_committed_paths => "all committed paths",
+        .current_files => "current tracked files only",
+    }});
     try w.print("==================================================\n", .{});
 
     try w.print("\n## Risk (hotness x ownership concentration x size)\n", .{});
@@ -207,6 +215,10 @@ fn markdownTruncation(w: *std.Io.Writer, shown: usize, total: usize) !void {
 pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     try w.print("# Repository Insight\n\nRepository: ", .{});
     try markdownCell(w, ins.repo);
+    try w.print("\n\nHistory scope: {s}", .{switch (ins.history_scope) {
+        .all_committed_paths => "all committed paths",
+        .current_files => "current tracked files only",
+    }});
     try w.print("\n\n## Risk\n\nHotness x ownership concentration x size.\n\n| Score | File | Owner | Share | Lines |\n| ---: | --- | --- | ---: | ---: |\n", .{});
     const risks = take(risk.RiskEntry, ins.risks, limit);
     for (risks) |r| {
@@ -363,6 +375,7 @@ test "renderText: all sections present" {
     const out = aw.written();
 
     try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "History scope: all committed paths") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Risk") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
@@ -384,6 +397,7 @@ test "renderJson: valid json with expected keys" {
     const out = aw.written();
     try std.testing.expect(std.mem.indexOf(u8, out, "\"row_limit\":10") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"all_committed_paths\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"risks\":") != null);
@@ -407,11 +421,13 @@ test "renderMarkdown: tables and cells are valid markdown" {
 
     var insight = sampleInsight();
     insight.repo = "/tmp/sample|repo";
+    insight.history_scope = .current_files;
     try renderMarkdown(&aw.writer, insight, 10);
     const out = aw.written();
     try std.testing.expect(std.mem.indexOf(u8, out, "# Repository Insight") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "| Score | File | Owner |") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "sample\\|repo") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
 }
 
