@@ -1,6 +1,7 @@
 pub const FileChange = struct {
     path: []const u8,
     added: u32,
+    deleted: u32 = 0,
 };
 
 pub const Commit = struct {
@@ -10,4 +11,6 @@ pub const Commit = struct {
     /// unix seconds (author time)
     timestamp: i64,
     changes: []const FileChange,
+    /// Number of paths before current-file and user exclusion filters.
+    original_change_count: usize = 0,
 };

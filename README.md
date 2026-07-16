@@ -9,7 +9,7 @@ means for risk.
 
 ## What it reports
 
-- **Risk** — current files ranked by hotspot score, ownership concentration, and size
+- **Relative risk priority** — current files ranked by hotness, ownership concentration, and size
 - **Hotspots** — recency-weighted change frequency (90-day half-life)
 - **Ownership** — primary owners, knowledge silos, repository bus factor
 - **Coupling** — file pairs that habitually change together
@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.3.2`.
+`FYSIS_VERSION=0.4.0`.
 
 ### From source
 
@@ -75,13 +75,24 @@ so consumers can detect truncation without guessing.
 
 ## Metric details
 
-- **Risk** is a continuous 0-1 score. It multiplies normalized hotspot score
-  by weighted ownership concentration and current file size; it is not a
-  threshold requiring a file to be a silo or exceed a fixed size.
-- **Ownership** weights each change by added lines plus one. A knowledge silo
-  has at least 75% owner share and at least three changes.
-- **Coupling** requires at least three co-changes and 60% confidence. Commits
-  touching more than 30 files are treated as bulk changes and ignored.
+- **Relative risk priority** is a continuous, repository-local 0-1 ranking, not
+  a failure probability or a cross-repository benchmark. It multiplies a
+  logarithmically normalized hotspot score by weighted ownership concentration
+  and current file size, which limits distortion from a single extreme hotspot.
+- **Ownership** weights each change as
+  `1 + log2(1 + added lines + deleted lines)`. This credits maintenance and
+  deletions while preventing a single bulk edit from dominating indefinitely.
+  A knowledge silo has at least 75% owner share and at least three changes.
+- **Bus factor** uses the Degree of Authorship model to identify significant
+  human authors for each file, then removes the widest-coverage authors until
+  fewer than half of human-maintained files retain an author. Bot-only files do
+  not increase the factor. Reports include the authors whose removal produces
+  the estimate and their significant file counts.
+- **Coupling** requires at least three co-changes and 60% mutual confidence.
+  Mutual confidence is `co_changes / max(changes_a, changes_b)`, so both files
+  must usually change together. Commits originally touching more than 30 files
+  are treated as bulk changes and ignored, even if path filters later shrink
+  them.
 - All metrics analyze files currently tracked by Git by default. Use
   `--include-deleted` to include deleted and renamed paths in **Hotspots**,
   **Ownership**, **Coupling**, and **Team**. **Structure** and **Risk** always use
@@ -105,7 +116,14 @@ so consumers can detect truncation without guessing.
 - Rename tracking applies from the rename commit onward; history under the
   old path stays attributed to the old path.
 - Binary files and files larger than 4 MB are excluded from the structure
-  and risk metrics.
+  and risk metrics. Structure reports both included tracked files and the text
+  files successfully analyzed.
+
+The Bus factor methodology follows Avelino et al.,
+[A Novel Approach for Estimating Truck Factors](https://arxiv.org/abs/1604.06766).
+The Coupling metric follows the change-history view of logical dependencies
+described by Gall et al.,
+[CVS Release History Data for Detecting Logical Couplings](https://www.ifi.uzh.ch/dam/jcr%3A00000000-2f41-7b40-ffff-fffff06866e1/gall03.pdf).
 
 ## Development
 

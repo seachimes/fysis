@@ -5,6 +5,22 @@ const Allocator = std.mem.Allocator;
 
 pub const silo_share_threshold: f64 = 0.75;
 pub const silo_min_changes: u32 = 3;
+const doa_normalized_threshold: f64 = 0.75;
+const doa_absolute_threshold: f64 = 3.293;
+
+fn contributionWeight(change: model.FileChange) f64 {
+    const churn = @as(f64, @floatFromInt(@as(u64, change.added) + change.deleted));
+    return 1.0 + std.math.log2(1.0 + churn);
+}
+
+// Degree of Authorship coefficients and thresholds from Avelino et al. (ICPC 2016).
+fn degreeOfAuthorship(first_author: bool, deliveries: u32, acceptances: u32) f64 {
+    const first_weight: f64 = if (first_author) 1.098 else 0.0;
+    return 3.293 +
+        first_weight +
+        0.164 * @as(f64, @floatFromInt(deliveries)) -
+        0.321 * @log(1.0 + @as(f64, @floatFromInt(acceptances)));
+}
 
 pub const FileOwnership = struct {
     path: []const u8,
@@ -21,9 +37,16 @@ pub const AuthorFiles = struct {
     owned_files: u32,
 };
 
+pub const BusFactorAuthor = struct {
+    author: []const u8,
+    authored_files: u32,
+};
+
 pub const OwnershipReport = struct {
     files: []FileOwnership,
+    /// Human authors whose loss drops DOA file coverage below 50%.
     bus_factor: u32,
+    bus_factor_authors: []BusFactorAuthor,
     top_authors: []AuthorFiles,
 };
 
@@ -38,8 +61,9 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
         is_bot: bool,
     };
     const Contribution = struct {
-        weight: u64,
+        weight: f64,
         changes: u32,
+        oldest_order: usize,
     };
     const FileAcc = struct {
         authors: std.StringHashMap(Contribution),
@@ -47,7 +71,7 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
     var files = std.StringHashMap(FileAcc).init(temp);
     var identities = std.StringHashMap(AuthorIdentity).init(temp);
 
-    for (commits) |c| {
+    for (commits, 0..) |c, order| {
         const identity_entry = try identities.getOrPut(c.author_email);
         if (!identity_entry.found_existing or identity_entry.value_ptr.last_touch < c.timestamp) {
             identity_entry.value_ptr.* = .{
@@ -62,19 +86,22 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
                 .authors = std.StringHashMap(Contribution).init(temp),
             };
             const ag = try gop.value_ptr.authors.getOrPut(c.author_email);
-            if (!ag.found_existing) ag.value_ptr.* = .{ .weight = 0, .changes = 0 };
-            ag.value_ptr.weight += @as(u64, ch.added) + 1;
+            if (!ag.found_existing) ag.value_ptr.* = .{ .weight = 0, .changes = 0, .oldest_order = order };
+            ag.value_ptr.weight += contributionWeight(ch);
             ag.value_ptr.changes += 1;
+            ag.value_ptr.oldest_order = order;
         }
     }
 
     var out: std.ArrayList(FileOwnership) = .empty;
     var owner_files = std.StringHashMap(u32).init(temp);
+    var knowledge_files: std.ArrayList(std.StringHashMap(void)) = .empty;
+    var authored_files = std.StringHashMap(u32).init(temp);
 
     var it = files.iterator();
     while (it.next()) |e| {
-        var total: u64 = 0;
-        var best: u64 = 0;
+        var total: f64 = 0;
+        var best: f64 = 0;
         var best_email: []const u8 = "";
         var count: u32 = 0;
         var changes: u32 = 0;
@@ -102,7 +129,7 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
         const share: f64 = if (total == 0)
             0
         else
-            @as(f64, @floatFromInt(best)) / @as(f64, @floatFromInt(total));
+            best / total;
         try out.append(result_alloc, .{
             .path = e.key_ptr.*,
             .owner = identities.get(best_email).?.name,
@@ -114,6 +141,48 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
         const og = try owner_files.getOrPut(best_email);
         if (!og.found_existing) og.value_ptr.* = 0;
         og.value_ptr.* += 1;
+
+        // Estimate maintainable knowledge using the empirically validated DOA model.
+        if (has_human) {
+            var total_deliveries: u32 = 0;
+            var first_email: []const u8 = "";
+            var oldest_order: usize = 0;
+            var eligible_it = e.value_ptr.authors.iterator();
+            while (eligible_it.next()) |ae| {
+                if (identities.get(ae.key_ptr.*).?.is_bot) continue;
+                total_deliveries += ae.value_ptr.changes;
+                if (first_email.len == 0 or ae.value_ptr.oldest_order > oldest_order) {
+                    first_email = ae.key_ptr.*;
+                    oldest_order = ae.value_ptr.oldest_order;
+                }
+            }
+
+            var doa_values = std.StringHashMap(f64).init(temp);
+            var max_doa: f64 = 0;
+            var doa_it = e.value_ptr.authors.iterator();
+            while (doa_it.next()) |ae| {
+                if (identities.get(ae.key_ptr.*).?.is_bot) continue;
+                const doa = degreeOfAuthorship(
+                    std.mem.eql(u8, ae.key_ptr.*, first_email),
+                    ae.value_ptr.changes,
+                    total_deliveries - ae.value_ptr.changes,
+                );
+                try doa_values.put(ae.key_ptr.*, doa);
+                if (doa > max_doa) max_doa = doa;
+            }
+
+            var file_authors = std.StringHashMap(void).init(temp);
+            var values_it = doa_values.iterator();
+            while (values_it.next()) |doa_entry| {
+                const doa = doa_entry.value_ptr.*;
+                if (doa < doa_absolute_threshold or doa / max_doa <= doa_normalized_threshold) continue;
+                try file_authors.put(doa_entry.key_ptr.*, {});
+                const authored = try authored_files.getOrPut(doa_entry.key_ptr.*);
+                if (!authored.found_existing) authored.value_ptr.* = 0;
+                authored.value_ptr.* += 1;
+            }
+            try knowledge_files.append(temp, file_authors);
+        }
     }
 
     std.mem.sort(FileOwnership, out.items, {}, struct {
@@ -138,18 +207,48 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
         }
     }.desc);
 
-    const total_files = out.items.len;
-    var covered: usize = 0;
     var bus: u32 = 0;
-    for (authors.items) |af| {
-        if (covered * 2 > total_files) break;
-        covered += af.owned_files;
+    var bus_authors: std.ArrayList(BusFactorAuthor) = .empty;
+    var removed = std.StringHashMap(void).init(temp);
+    while (knowledge_files.items.len > 0) {
+        var covered: usize = 0;
+        for (knowledge_files.items) |file_authors| {
+            var author_it = file_authors.keyIterator();
+            while (author_it.next()) |email| {
+                if (!removed.contains(email.*)) {
+                    covered += 1;
+                    break;
+                }
+            }
+        }
+        if (covered * 2 < knowledge_files.items.len) break;
+
+        var top_email: []const u8 = "";
+        var top_files: u32 = 0;
+        var authored_it = authored_files.iterator();
+        while (authored_it.next()) |entry| {
+            const email = entry.key_ptr.*;
+            if (removed.contains(email)) continue;
+            if (entry.value_ptr.* > top_files or
+                (entry.value_ptr.* == top_files and std.mem.order(u8, email, top_email) == .lt))
+            {
+                top_email = email;
+                top_files = entry.value_ptr.*;
+            }
+        }
+        if (top_email.len == 0) break;
+        try removed.put(top_email, {});
+        try bus_authors.append(result_alloc, .{
+            .author = identities.get(top_email).?.name,
+            .authored_files = top_files,
+        });
         bus += 1;
     }
 
     return .{
         .files = try out.toOwnedSlice(result_alloc),
         .bus_factor = bus,
+        .bus_factor_authors = try bus_authors.toOwnedSlice(result_alloc),
         .top_authors = try authors.toOwnedSlice(result_alloc),
     };
 }
@@ -161,8 +260,12 @@ fn mkCommit(a: Allocator, email: []const u8, path: []const u8, added: u32) !mode
 }
 
 fn mkNamedCommit(a: Allocator, name: []const u8, email: []const u8, path: []const u8, added: u32) !model.Commit {
+    return mkChurnCommit(a, name, email, path, added, 0);
+}
+
+fn mkChurnCommit(a: Allocator, name: []const u8, email: []const u8, path: []const u8, added: u32, deleted: u32) !model.Commit {
     const changes = try a.alloc(model.FileChange, 1);
-    changes[0] = .{ .path = path, .added = added };
+    changes[0] = .{ .path = path, .added = added, .deleted = deleted };
     return .{
         .hash = "h",
         .author_name = name,
@@ -172,21 +275,21 @@ fn mkNamedCommit(a: Allocator, name: []const u8, email: []const u8, path: []cons
     };
 }
 
-test "compute: owner and share from added lines" {
+test "compute: owner share uses logarithmic added and deleted churn" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    // alice: weight 89+1=90; bob: weight 9+1=10; share = 0.9.
+    // alice: 1+log2(64)=7; bob: 1+log2(16)=5; share = 7/12.
     const commits = [_]model.Commit{
-        try mkCommit(a, "alice@x", "f.zig", 89),
-        try mkCommit(a, "bob@x", "f.zig", 9),
+        try mkChurnCommit(a, "Alice", "alice@x", "f.zig", 63, 0),
+        try mkChurnCommit(a, "Bob", "bob@x", "f.zig", 0, 15),
     };
     const rep = try compute(a, std.testing.allocator, &commits);
     try std.testing.expectEqual(@as(usize, 1), rep.files.len);
     const f = rep.files[0];
-    try std.testing.expectEqualStrings("alice@x", f.owner);
-    try std.testing.expectApproxEqAbs(@as(f64, 0.9), f.owner_share, 0.0001);
+    try std.testing.expectEqualStrings("Alice", f.owner);
+    try std.testing.expectApproxEqAbs(@as(f64, 7.0 / 12.0), f.owner_share, 0.0001);
     try std.testing.expectEqual(@as(u32, 2), f.author_count);
     try std.testing.expectEqual(@as(u32, 2), f.changes);
 }
@@ -220,7 +323,7 @@ test "compute: silo requires high share AND enough changes" {
     }
 }
 
-test "compute: bus factor counts owners covering >50% of files" {
+test "compute: bus factor removes authors until knowledge coverage drops below half" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -237,6 +340,26 @@ test "compute: bus factor counts owners covering >50% of files" {
     try std.testing.expectEqual(@as(u32, 1), rep.bus_factor);
     try std.testing.expectEqualStrings("alice@x", rep.top_authors[0].author);
     try std.testing.expectEqual(@as(u32, 3), rep.top_authors[0].owned_files);
+}
+
+test "compute: bus factor accounts for shared file knowledge" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var commits: std.ArrayList(model.Commit) = .empty;
+    var i: usize = 0;
+    while (i < 5) : (i += 1) {
+        try commits.append(a, try mkCommit(a, "alice@x", "shared.zig", 1));
+        try commits.append(a, try mkCommit(a, "bob@x", "shared.zig", 1));
+    }
+
+    const rep = try compute(a, std.testing.allocator, commits.items);
+    try std.testing.expectEqual(@as(u32, 2), rep.bus_factor);
+    try std.testing.expectEqual(@as(usize, 2), rep.bus_factor_authors.len);
+    try std.testing.expectEqualStrings("alice@x", rep.bus_factor_authors[0].author);
+    try std.testing.expectEqualStrings("bob@x", rep.bus_factor_authors[1].author);
+    try std.testing.expectEqual(@as(u32, 1), rep.bus_factor_authors[0].authored_files);
 }
 
 test "compute: contributor ties use author email for deterministic ownership" {

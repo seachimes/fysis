@@ -12,6 +12,7 @@ pub const Pair = struct {
     a: []const u8,
     b: []const u8,
     co_changes: u32,
+    /// Weaker directional confidence: co_changes / max(changes_a, changes_b).
     confidence: f64,
 };
 
@@ -24,7 +25,8 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
     var pair_counts = std.StringHashMap(u32).init(temp);
 
     for (commits) |c| {
-        if (c.changes.len > max_commit_files) continue;
+        const original_count = if (c.original_change_count == 0) c.changes.len else c.original_change_count;
+        if (original_count > max_commit_files) continue;
         for (c.changes) |ch| {
             const g = try file_changes.getOrPut(ch.path);
             if (!g.found_existing) g.value_ptr.* = 0;
@@ -47,7 +49,8 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
         const b_path = file_changes.getKey(pk.b).?;
         const ca = file_changes.get(a_path).?;
         const cb = file_changes.get(b_path).?;
-        const conf = @as(f64, @floatFromInt(co)) / @as(f64, @floatFromInt(@min(ca, cb)));
+        // Mutual confidence is the weaker of P(b|a) and P(a|b).
+        const conf = @as(f64, @floatFromInt(co)) / @as(f64, @floatFromInt(@max(ca, cb)));
         if (conf < min_confidence) continue;
         try out.append(result_alloc, .{ .a = a_path, .b = b_path, .co_changes = co, .confidence = conf });
     }
@@ -143,5 +146,34 @@ test "compute: high support but low confidence is filtered" {
         try commits.append(a, try mkCommit(a, &.{"b.zig"}));
     }
     const pairs = try compute(a, std.testing.allocator, commits.items);
+    try std.testing.expectEqual(@as(usize, 0), pairs.len);
+}
+
+test "compute: one-way dependency is not reported as mutual coupling" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var commits: std.ArrayList(model.Commit) = .empty;
+    var i: usize = 0;
+    while (i < 3) : (i += 1) try commits.append(a, try mkCommit(a, &.{ "common.zig", "rare.zig" }));
+    while (i < 10) : (i += 1) try commits.append(a, try mkCommit(a, &.{"common.zig"}));
+
+    const pairs = try compute(a, std.testing.allocator, commits.items);
+    try std.testing.expectEqual(@as(usize, 0), pairs.len);
+}
+
+test "compute: bulk detection uses the unfiltered path count" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var commits: [3]model.Commit = undefined;
+    for (&commits) |*commit| {
+        commit.* = try mkCommit(a, &.{ "a.zig", "b.zig" });
+        commit.original_change_count = 40;
+    }
+
+    const pairs = try compute(a, std.testing.allocator, &commits);
     try std.testing.expectEqual(@as(usize, 0), pairs.len);
 }

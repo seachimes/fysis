@@ -168,6 +168,7 @@ test "filterCommits drops excluded changes and empty commits" {
     changes[1] = .{ .path = "Cargo.lock", .added = 500 };
     var commits = try a.alloc(model.Commit, 3);
     commits[0] = .{ .hash = "h", .author_name = "A", .author_email = "a@x", .timestamp = 0, .changes = changes };
+    commits[0].original_change_count = 42;
     commits[1] = .{
         .hash = "lock-only",
         .author_name = "B",
@@ -187,6 +188,7 @@ test "filterCommits drops excluded changes and empty commits" {
     const out = try filterCommits(a, std.testing.allocator, commits, .{ .excludes = &pats });
     try std.testing.expectEqual(@as(usize, 1), out.len);
     try std.testing.expectEqualStrings("h", out[0].hash);
+    try std.testing.expectEqual(@as(usize, 42), out[0].original_change_count);
     try std.testing.expectEqual(@as(usize, 1), out[0].changes.len);
     try std.testing.expectEqualStrings("src/main.zig", out[0].changes[0].path);
 }

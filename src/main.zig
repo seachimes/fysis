@@ -11,7 +11,7 @@ const report = @import("report.zig");
 const filter = @import("filter.zig");
 const progress = @import("progress.zig");
 
-const version = "0.3.2";
+const version = "0.4.0";
 
 const Format = enum {
     text,
@@ -213,7 +213,7 @@ pub fn main(init: std.process.Init) !void {
         .hotspots = hotspots,
         .ownership = own,
         .coupling = try coupling.compute(arena, init.gpa, commits),
-        .structure = try structure.assess(arena, infos),
+        .structure = try structure.assess(arena, infos, paths.len),
         .team = try team.compute(arena, init.gpa, commits, now),
         .risks = try risk.compute(arena, init.gpa, hotspots, own.files, infos),
     };

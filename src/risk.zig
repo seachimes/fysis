@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 
 pub const RiskEntry = struct {
     path: []const u8,
-    /// Normalized to 0..1.
+    /// Repository-relative priority normalized to 0..1.
     risk: f64,
     hotspot_score: f64,
     owner: []const u8,
@@ -39,7 +39,7 @@ pub fn compute(
     for (hotspots) |h| {
         const o = own_map.get(h.path) orelse continue;
         const lines = lines_map.get(h.path) orelse continue; // Exclude files that exist only in history.
-        const hot_norm: f64 = if (max_score == 0) 0 else h.score / max_score;
+        const hot_norm: f64 = if (max_score == 0) 0 else @log(1.0 + h.score) / @log(1.0 + max_score);
         const size_norm = @min(1.0, @as(f64, @floatFromInt(lines)) / 1000.0);
         try out.append(result_alloc, .{
             .path = h.path,
@@ -105,4 +105,26 @@ test "compute: no hotspot present in working tree yields empty ranking" {
     const files = [_]structure.FileInfo{};
     const risks = try compute(a, std.testing.allocator, &hotspots, &own, &files);
     try std.testing.expectEqual(@as(usize, 0), risks.len);
+}
+
+test "compute: logarithmic hotspot normalization limits outlier distortion" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const hotspots = [_]hotspot.Hotspot{
+        .{ .path = "outlier.zig", .score = 1000, .changes = 1000, .last_touch = 0 },
+        .{ .path = "normal.zig", .score = 10, .changes = 10, .last_touch = 0 },
+    };
+    const own = [_]ownership.FileOwnership{
+        .{ .path = "outlier.zig", .owner = "a", .owner_share = 1, .author_count = 1, .changes = 1000, .is_silo = true },
+        .{ .path = "normal.zig", .owner = "a", .owner_share = 1, .author_count = 1, .changes = 10, .is_silo = true },
+    };
+    const files = [_]structure.FileInfo{
+        .{ .path = "outlier.zig", .lines = 1000 },
+        .{ .path = "normal.zig", .lines = 1000 },
+    };
+
+    const risks = try compute(a, std.testing.allocator, &hotspots, &own, &files);
+    try std.testing.expect(risks[1].risk > 0.3);
 }

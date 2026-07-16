@@ -9,6 +9,9 @@ pub const FileInfo = struct {
 };
 
 pub const StructureReport = struct {
+    /// Files remaining after path exclusions, including binary and oversized files.
+    included_tracked_files: u32,
+    /// Text files successfully scanned for line-based metrics.
     total_files: u32,
     total_lines: u64,
     avg_file_lines: f64,
@@ -48,7 +51,7 @@ pub fn scanFiles(
     return out.toOwnedSlice(result_alloc);
 }
 
-pub fn assess(alloc: Allocator, files: []const FileInfo) !StructureReport {
+pub fn assess(alloc: Allocator, files: []const FileInfo, tracked_files: usize) !StructureReport {
     var total_lines: u64 = 0;
     var long: std.ArrayList(FileInfo) = .empty;
     var max_depth: u32 = 0;
@@ -80,6 +83,7 @@ pub fn assess(alloc: Allocator, files: []const FileInfo) !StructureReport {
     const avg: f64 = if (files.len == 0) 0 else @as(f64, @floatFromInt(total_lines)) / n;
 
     return .{
+        .included_tracked_files = @intCast(tracked_files),
         .total_files = @intCast(files.len),
         .total_lines = total_lines,
         .avg_file_lines = avg,
@@ -104,7 +108,8 @@ test "assess: reports a clean small repository" {
         .{ .path = "src/main.zig", .lines = 100 },
         .{ .path = "src/util.zig", .lines = 120 },
     };
-    const rep = try assess(a, &files);
+    const rep = try assess(a, &files, files.len);
+    try std.testing.expectEqual(@as(u32, 4), rep.included_tracked_files);
     try std.testing.expectEqual(@as(u32, 4), rep.total_files);
     try std.testing.expectEqual(@as(u32, 2), rep.max_depth);
     try std.testing.expect(rep.has_readme);
@@ -123,7 +128,7 @@ test "assess: reports large-file ratio and average deterministically" {
         .{ .path = "src/b.zig", .lines = 100 },
         .{ .path = "src/c.zig", .lines = 100 },
     };
-    const rep = try assess(a, &files);
+    const rep = try assess(a, &files, files.len);
     try std.testing.expectEqual(@as(usize, 1), rep.long_files.len);
     try std.testing.expectEqualStrings("src/god.zig", rep.long_files[0].path);
     try std.testing.expectApproxEqAbs(@as(f64, 0.25), rep.long_file_ratio, 0.0001);
@@ -162,7 +167,17 @@ test "assess: empty file list does not divide by zero" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    const rep = try assess(a, &.{});
+    const rep = try assess(a, &.{}, 0);
     try std.testing.expectEqual(@as(u32, 0), rep.total_files);
     try std.testing.expectEqual(@as(f64, 0), rep.avg_file_lines);
+}
+
+test "assess: distinguishes tracked files from analyzed text files" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const files = [_]FileInfo{.{ .path = "src/main.zig", .lines = 10 }};
+    const rep = try assess(arena.allocator(), &files, 3);
+    try std.testing.expectEqual(@as(u32, 3), rep.included_tracked_files);
+    try std.testing.expectEqual(@as(u32, 1), rep.total_files);
 }

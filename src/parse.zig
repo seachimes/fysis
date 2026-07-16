@@ -49,6 +49,7 @@ pub fn parseLog(alloc: Allocator, raw: []const u8) ![]model.Commit {
             if (cur) |c| {
                 var done = c;
                 done.changes = try changes.toOwnedSlice(alloc);
+                done.original_change_count = done.changes.len;
                 try commits.append(alloc, done);
             }
             var fields = std.mem.splitScalar(u8, line[1..], 0x02);
@@ -69,19 +70,22 @@ pub fn parseLog(alloc: Allocator, raw: []const u8) ![]model.Commit {
 
         var cols = std.mem.splitScalar(u8, line, '\t');
         const added_s = cols.next() orelse continue;
-        _ = cols.next() orelse continue; // deleted column (no metric uses it)
+        const deleted_s = cols.next() orelse continue;
         const path_raw = cols.rest();
         if (path_raw.len == 0) continue;
         // Binary files use "-" in numstat, so treat them as zero additions.
         const added = std.fmt.parseInt(u32, added_s, 10) catch 0;
+        const deleted = std.fmt.parseInt(u32, deleted_s, 10) catch 0;
         try changes.append(alloc, .{
             .path = try normalizeRename(alloc, path_raw),
             .added = added,
+            .deleted = deleted,
         });
     }
     if (cur) |c| {
         var done = c;
         done.changes = try changes.toOwnedSlice(alloc);
+        done.original_change_count = done.changes.len;
         try commits.append(alloc, done);
     }
     return commits.toOwnedSlice(alloc);
@@ -110,6 +114,8 @@ test "parseLog: single commit with two files" {
     try std.testing.expectEqual(@as(usize, 2), commits[0].changes.len);
     try std.testing.expectEqualStrings("src/main.zig", commits[0].changes[0].path);
     try std.testing.expectEqual(@as(u32, 10), commits[0].changes[0].added);
+    try std.testing.expectEqual(@as(u32, 2), commits[0].changes[0].deleted);
+    try std.testing.expectEqual(@as(usize, 2), commits[0].original_change_count);
 }
 
 test "parseLog: multiple commits and blank separators" {

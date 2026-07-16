@@ -54,6 +54,7 @@ pub fn renderJson(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
             .hotspots = ins.hotspots.len,
             .ownership_files = ins.ownership.files.len,
             .knowledge_silos = siloCount(ins.ownership.files),
+            .bus_factor_authors = ins.ownership.bus_factor_authors.len,
             .top_authors = ins.ownership.top_authors.len,
             .coupling = ins.coupling.len,
             .long_files = ins.structure.long_files.len,
@@ -68,10 +69,12 @@ pub fn renderJson(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
         .ownership = .{
             .files = take(ownership.FileOwnership, ins.ownership.files, limit),
             .bus_factor = ins.ownership.bus_factor,
+            .bus_factor_authors = take(ownership.BusFactorAuthor, ins.ownership.bus_factor_authors, limit),
             .top_authors = take(ownership.AuthorFiles, ins.ownership.top_authors, limit),
         },
         .coupling = take(coupling.Pair, ins.coupling, limit),
         .structure = .{
+            .included_tracked_files = ins.structure.included_tracked_files,
             .total_files = ins.structure.total_files,
             .total_lines = ins.structure.total_lines,
             .avg_file_lines = ins.structure.avg_file_lines,
@@ -107,7 +110,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     }});
     try w.print("==================================================\n", .{});
 
-    try w.print("\n## Risk (hotness x ownership concentration x size)\n", .{});
+    try w.print("\n## Relative Risk Priority (hotness x ownership concentration x size)\n", .{});
     const risks = take(risk.RiskEntry, ins.risks, limit);
     for (risks) |r| {
         try w.print("  {d:.2}  {s}  (owner {s} {d:.0}%, {d} lines)\n", .{
@@ -125,6 +128,14 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
 
     try w.print("\n## Ownership\n", .{});
     try w.print("  Bus factor: {d}\n", .{ins.ownership.bus_factor});
+    if (ins.ownership.bus_factor_authors.len > 0) {
+        try w.print("  Bus factor authors:\n", .{});
+        const bus_authors = take(ownership.BusFactorAuthor, ins.ownership.bus_factor_authors, limit);
+        for (bus_authors) |author| {
+            try w.print("    {s}: significant author of {d} files\n", .{ author.author, author.authored_files });
+        }
+        try textTruncation(w, "    ", bus_authors.len, ins.ownership.bus_factor_authors.len);
+    }
     try w.print("  Top owners:\n", .{});
     const top_authors = take(ownership.AuthorFiles, ins.ownership.top_authors, limit);
     for (top_authors) |ta| {
@@ -152,7 +163,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     try w.print("\n## Coupling (files that change together)\n", .{});
     const pairs = take(coupling.Pair, ins.coupling, limit);
     for (pairs) |p| {
-        try w.print("  {s} <-> {s}  ({d} co-changes, {d:.0}% confidence)\n", .{
+        try w.print("  {s} <-> {s}  ({d} co-changes, {d:.0}% mutual confidence)\n", .{
             p.a, p.b, p.co_changes, p.confidence * 100,
         });
     }
@@ -161,8 +172,8 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
 
     const s = ins.structure;
     try w.print("\n## Structure\n", .{});
-    try w.print("  Files: {d}, avg {d:.0} lines, long files (>{d}): {d} ({d:.0}%)\n", .{
-        s.total_files,    s.avg_file_lines,        structure.long_file_threshold,
+    try w.print("  Analyzed text files: {d} of {d} included tracked files, avg {d:.0} lines, long files (>{d}): {d} ({d:.0}%)\n", .{
+        s.total_files,    s.included_tracked_files, s.avg_file_lines, structure.long_file_threshold,
         s.long_files.len, s.long_file_ratio * 100,
     });
     try w.print("  Max dir depth: {d}, README: {s}, agent docs: {s}\n", .{
@@ -219,7 +230,7 @@ pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
         .all_committed_paths => "all committed paths",
         .current_files => "current tracked files only",
     }});
-    try w.print("\n\n## Risk\n\nHotness x ownership concentration x size.\n\n| Score | File | Owner | Share | Lines |\n| ---: | --- | --- | ---: | ---: |\n", .{});
+    try w.print("\n\n## Relative Risk Priority\n\nHotness x ownership concentration x size, normalized within this repository.\n\n| Score | File | Owner | Share | Lines |\n| ---: | --- | --- | ---: | ---: |\n", .{});
     const risks = take(risk.RiskEntry, ins.risks, limit);
     for (risks) |r| {
         try w.print("| {d:.2} | ", .{r.risk});
@@ -239,7 +250,18 @@ pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     }
     try markdownTruncation(w, hotspots.len, ins.hotspots.len);
 
-    try w.print("\n## Ownership\n\nBus factor: **{d}**\n\n### Top Owners\n\n| Author | Primary owner of |\n| --- | ---: |\n", .{ins.ownership.bus_factor});
+    try w.print("\n## Ownership\n\nBus factor: **{d}**\n", .{ins.ownership.bus_factor});
+    if (ins.ownership.bus_factor_authors.len > 0) {
+        try w.print("\n### Bus Factor Authors\n\n| Author | Significant author of |\n| --- | ---: |\n", .{});
+        const bus_authors = take(ownership.BusFactorAuthor, ins.ownership.bus_factor_authors, limit);
+        for (bus_authors) |author| {
+            try w.print("| ", .{});
+            try markdownCell(w, author.author);
+            try w.print(" | {d} files |\n", .{author.authored_files});
+        }
+        try markdownTruncation(w, bus_authors.len, ins.ownership.bus_factor_authors.len);
+    }
+    try w.print("\n### Top Owners\n\n| Author | Primary owner of |\n| --- | ---: |\n", .{});
     const authors = take(ownership.AuthorFiles, ins.ownership.top_authors, limit);
     for (authors) |author| {
         try w.print("| ", .{});
@@ -266,7 +288,7 @@ pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     if (silos_total == 0) try w.print("| None | | | |\n", .{});
     try markdownTruncation(w, silos_shown, silos_total);
 
-    try w.print("\n## Coupling\n\nFiles that change together.\n\n| File A | File B | Co-changes | Confidence |\n| --- | --- | ---: | ---: |\n", .{});
+    try w.print("\n## Coupling\n\nFiles that change together.\n\n| File A | File B | Co-changes | Mutual confidence |\n| --- | --- | ---: | ---: |\n", .{});
     const pairs = take(coupling.Pair, ins.coupling, limit);
     for (pairs) |pair| {
         try w.print("| ", .{});
@@ -279,9 +301,9 @@ pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     try markdownTruncation(w, pairs.len, ins.coupling.len);
 
     const s = ins.structure;
-    try w.print("\n## Structure\n\n| Files | Average lines | Long files (>{d}) | Max depth | README | Agent docs |\n| ---: | ---: | ---: | ---: | --- | --- |\n| {d} | {d:.0} | {d} ({d:.0}%) | {d} | {s} | {s} |\n", .{
-        structure.long_file_threshold, s.total_files, s.avg_file_lines,                  s.long_files.len,
-        s.long_file_ratio * 100,       s.max_depth,   if (s.has_readme) "yes" else "no", if (s.has_agent_docs) "yes" else "no",
+    try w.print("\n## Structure\n\n| Included tracked files | Analyzed text files | Average lines | Long files (>{d}) | Max depth | README | Agent docs |\n| ---: | ---: | ---: | ---: | ---: | --- | --- |\n| {d} | {d} | {d:.0} | {d} ({d:.0}%) | {d} | {s} | {s} |\n", .{
+        structure.long_file_threshold, s.included_tracked_files, s.total_files,                     s.avg_file_lines,                      s.long_files.len,
+        s.long_file_ratio * 100,       s.max_depth,              if (s.has_readme) "yes" else "no", if (s.has_agent_docs) "yes" else "no",
     });
     const long_files = take(structure.FileInfo, s.long_files, limit);
     if (s.long_files.len > 0) {
@@ -334,6 +356,10 @@ fn sampleInsight() Insight {
                 .{ .path = "solo.zig", .owner = "alice@x", .owner_share = 0.9, .author_count = 2, .changes = 5, .is_silo = true },
             }),
             .bus_factor = 2,
+            .bus_factor_authors = @constCast(&[_]ownership.BusFactorAuthor{
+                .{ .author = "alice@x", .authored_files = 6 },
+                .{ .author = "bob@x", .authored_files = 4 },
+            }),
             .top_authors = @constCast(&[_]ownership.AuthorFiles{
                 .{ .author = "alice@x", .owned_files = 3 },
             }),
@@ -342,6 +368,7 @@ fn sampleInsight() Insight {
             .{ .a = "api.zig", .b = "api_test.zig", .co_changes = 4, .confidence = 1.0 },
         },
         .structure = .{
+            .included_tracked_files = 12,
             .total_files = 10,
             .total_lines = 1500,
             .avg_file_lines = 150,
@@ -376,7 +403,7 @@ test "renderText: all sections present" {
 
     try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "## Risk") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "## Relative Risk Priority") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "Bus factor: 2") != null);
@@ -399,7 +426,10 @@ test "renderJson: valid json with expected keys" {
     try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"current_files\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"included_tracked_files\":12") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"risks\":") != null);
 }
 
@@ -412,6 +442,7 @@ test "renderJson: limit truncates arrays and reports totals" {
     try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":false") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"hotspots\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"hotspots\":[]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":[]") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") == null);
 }
 
