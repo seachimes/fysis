@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.3.1`.
+`FYSIS_VERSION=0.3.2`.
 
 ### From source
 
