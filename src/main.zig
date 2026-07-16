@@ -12,6 +12,27 @@ const filter = @import("filter.zig");
 
 const version = "0.1.0";
 
+const Format = enum {
+    text,
+    markdown,
+    json,
+
+    fn parse(value: []const u8) ?Format {
+        if (std.mem.eql(u8, value, "text")) return .text;
+        if (std.mem.eql(u8, value, "markdown") or std.mem.eql(u8, value, "md")) return .markdown;
+        if (std.mem.eql(u8, value, "json")) return .json;
+        return null;
+    }
+
+    fn extension(format: Format) []const u8 {
+        return switch (format) {
+            .text => "txt",
+            .markdown => "md",
+            .json => "json",
+        };
+    }
+};
+
 const usage =
     \\usage: fysis [repo_path] [options]
     \\
@@ -21,8 +42,11 @@ const usage =
     \\
     \\options:
     \\  --since <date>          limit history, e.g. 2025-01-01
-    \\  --top <n>               rows per text section (default 10)
-    \\  --json                  machine-readable output
+    \\  -f, --format <format>   text, markdown, or json (default text)
+    \\  -o, --output <path>     write to a file; a directory uses a default name
+    \\  --top <n>               rows per section (default 10)
+    \\  -a, --all               include all rows
+    \\  --json                  alias for --format json
     \\  --exclude <glob>        exclude paths (repeatable; '*' wildcard,
     \\                          no '/' in pattern = match file name only)
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
@@ -30,6 +54,37 @@ const usage =
     \\  -h, --help              show this help
     \\
 ;
+
+fn defaultOutputPath(alloc: std.mem.Allocator, directory: []const u8, repo_path: []const u8, format: Format) ![]const u8 {
+    const filename = try std.fmt.allocPrint(alloc, "{s}-fysis-report.{s}", .{
+        std.fs.path.basename(repo_path), format.extension(),
+    });
+    defer alloc.free(filename);
+    return std.fs.path.join(alloc, &.{ directory, filename });
+}
+
+fn resolveOutputPath(
+    alloc: std.mem.Allocator,
+    io: std.Io,
+    requested: []const u8,
+    repo_path: []const u8,
+    format: Format,
+) ![]const u8 {
+    const stat = std.Io.Dir.cwd().statFile(io, requested, .{}) catch |err| switch (err) {
+        error.FileNotFound => return requested,
+        else => return err,
+    };
+    if (stat.kind != .directory) return requested;
+    return defaultOutputPath(alloc, requested, repo_path, format);
+}
+
+fn render(w: *std.Io.Writer, format: Format, insight: report.Insight, limit: ?usize) !void {
+    switch (format) {
+        .text => try report.renderText(w, insight, limit),
+        .markdown => try report.renderMarkdown(w, insight, limit),
+        .json => try report.renderJson(w, insight, limit),
+    }
+}
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -40,16 +95,37 @@ pub fn main(init: std.process.Init) !void {
     var repo_path: []const u8 = ".";
     var since: ?[]const u8 = null;
     var top: usize = 10;
-    var json_out = false;
+    var top_set = false;
+    var all = false;
+    var format: Format = .text;
+    var format_set = false;
+    var output: ?[]const u8 = null;
     var use_default_excludes = true;
     var excludes: std.ArrayList([]const u8) = .empty;
+    var repo_path_set = false;
 
     var it = try init.minimal.args.iterateAllocator(arena);
     defer it.deinit();
     _ = it.next(); // argv0
     while (it.next()) |arg| {
         if (std.mem.eql(u8, arg, "--json")) {
-            json_out = true;
+            if (format_set and format != .json) {
+                std.process.fatal("--json conflicts with --format {s}", .{@tagName(format)});
+            }
+            format = .json;
+            format_set = true;
+        } else if (std.mem.eql(u8, arg, "--format") or std.mem.eql(u8, arg, "-f")) {
+            const v = it.next() orelse std.process.fatal("{s} requires a value", .{arg});
+            const parsed = Format.parse(v) orelse
+                std.process.fatal("unsupported format '{s}' (expected text, markdown, or json)", .{v});
+            if (format_set and format != parsed) {
+                std.process.fatal("conflicting output formats: {s} and {s}", .{ @tagName(format), @tagName(parsed) });
+            }
+            format = parsed;
+            format_set = true;
+        } else if (std.mem.eql(u8, arg, "--output") or std.mem.eql(u8, arg, "-o")) {
+            const v = it.next() orelse std.process.fatal("{s} requires a value", .{arg});
+            output = try arena.dupe(u8, v);
         } else if (std.mem.eql(u8, arg, "--since")) {
             const v = it.next() orelse std.process.fatal("--since requires a value", .{});
             since = try arena.dupe(u8, v);
@@ -62,6 +138,10 @@ pub fn main(init: std.process.Init) !void {
             const v = it.next() orelse std.process.fatal("--top requires a value", .{});
             top = std.fmt.parseInt(usize, v, 10) catch
                 std.process.fatal("--top expects a number, got '{s}'", .{v});
+            if (top == 0) std.process.fatal("--top expects a positive number", .{});
+            top_set = true;
+        } else if (std.mem.eql(u8, arg, "--all") or std.mem.eql(u8, arg, "-a")) {
+            all = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             var buf: [1024]u8 = undefined;
             var w = std.Io.File.stdout().writer(io, &buf);
@@ -77,9 +157,13 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.startsWith(u8, arg, "-")) {
             std.process.fatal("unknown option '{s}'\n{s}", .{ arg, usage });
         } else {
+            if (repo_path_set) std.process.fatal("multiple repository paths provided", .{});
             repo_path = try arena.dupe(u8, arg);
+            repo_path_set = true;
         }
     }
+
+    if (all and top_set) std.process.fatal("--all cannot be combined with --top", .{});
 
     repo_path = git.toplevel(arena, io, repo_path) catch |err| switch (err) {
         error.GitFailed => std.process.fatal("'{s}' is not inside a git repository", .{repo_path}),
@@ -110,14 +194,21 @@ pub fn main(init: std.process.Init) !void {
         .risks = try risk.compute(arena, hotspots, own.files, infos),
     };
 
+    const limit: ?usize = if (all) null else top;
     var buf: [8192]u8 = undefined;
-    var w = std.Io.File.stdout().writer(io, &buf);
-    if (json_out) {
-        try report.renderJson(&w.interface, insight);
+    if (output == null or std.mem.eql(u8, output.?, "-")) {
+        var w = std.Io.File.stdout().writer(io, &buf);
+        try render(&w.interface, format, insight, limit);
+        try w.interface.flush();
     } else {
-        try report.renderText(&w.interface, insight, top);
+        const output_path = try resolveOutputPath(arena, io, output.?, repo_path, format);
+        var file = std.Io.Dir.cwd().createFile(io, output_path, .{}) catch |err|
+            std.process.fatal("cannot write output '{s}': {s}", .{ output_path, @errorName(err) });
+        defer file.close(io);
+        var w = file.writer(io, &buf);
+        try render(&w.interface, format, insight, limit);
+        try w.interface.flush();
     }
-    try w.interface.flush();
 }
 
 test {
@@ -133,4 +224,18 @@ test {
     _ = @import("pairkey.zig");
     _ = @import("filter.zig");
     _ = @import("identity.zig");
+}
+
+test "Format.parse accepts documented formats and alias" {
+    try std.testing.expectEqual(Format.text, Format.parse("text").?);
+    try std.testing.expectEqual(Format.markdown, Format.parse("markdown").?);
+    try std.testing.expectEqual(Format.markdown, Format.parse("md").?);
+    try std.testing.expectEqual(Format.json, Format.parse("json").?);
+    try std.testing.expectEqual(@as(?Format, null), Format.parse("yaml"));
+}
+
+test "defaultOutputPath uses repository name and format extension" {
+    const path = try defaultOutputPath(std.testing.allocator, "/tmp", "/work/fysis", .markdown);
+    defer std.testing.allocator.free(path);
+    try std.testing.expectEqualStrings("/tmp/fysis-fysis-report.md", path);
 }

@@ -17,54 +17,139 @@ pub const Insight = struct {
     risks: []const risk.RiskEntry,
 };
 
-pub fn renderJson(w: *std.Io.Writer, ins: Insight) !void {
-    try std.json.Stringify.value(ins, .{}, w);
+fn take(comptime T: type, items: []const T, limit: ?usize) []const T {
+    return items[0..@min(limit orelse items.len, items.len)];
+}
+
+fn siloCount(files: []const ownership.FileOwnership) usize {
+    var count: usize = 0;
+    for (files) |file| {
+        if (file.is_silo) count += 1;
+    }
+    return count;
+}
+
+fn isTruncated(ins: Insight, limit: ?usize) bool {
+    const n = limit orelse return false;
+    return ins.risks.len > n or
+        ins.hotspots.len > n or
+        ins.ownership.files.len > n or
+        ins.ownership.top_authors.len > n or
+        ins.coupling.len > n or
+        ins.structure.long_files.len > n or
+        ins.team.dir_owners.len > n or
+        ins.team.collaborations.len > n;
+}
+
+pub fn renderJson(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
+    const meta = .{
+        .row_limit = limit,
+        .complete = !isTruncated(ins, limit),
+        .totals = .{
+            .risks = ins.risks.len,
+            .hotspots = ins.hotspots.len,
+            .ownership_files = ins.ownership.files.len,
+            .knowledge_silos = siloCount(ins.ownership.files),
+            .top_authors = ins.ownership.top_authors.len,
+            .coupling = ins.coupling.len,
+            .long_files = ins.structure.long_files.len,
+            .directory_leads = ins.team.dir_owners.len,
+            .collaboration_pairs = ins.team.collaborations.len,
+        },
+    };
+    const result = .{
+        .meta = meta,
+        .repo = ins.repo,
+        .hotspots = take(hotspot.Hotspot, ins.hotspots, limit),
+        .ownership = .{
+            .files = take(ownership.FileOwnership, ins.ownership.files, limit),
+            .bus_factor = ins.ownership.bus_factor,
+            .top_authors = take(ownership.AuthorFiles, ins.ownership.top_authors, limit),
+        },
+        .coupling = take(coupling.Pair, ins.coupling, limit),
+        .structure = .{
+            .total_files = ins.structure.total_files,
+            .total_lines = ins.structure.total_lines,
+            .avg_file_lines = ins.structure.avg_file_lines,
+            .long_files = take(structure.FileInfo, ins.structure.long_files, limit),
+            .long_file_ratio = ins.structure.long_file_ratio,
+            .max_depth = ins.structure.max_depth,
+            .has_readme = ins.structure.has_readme,
+            .has_agent_docs = ins.structure.has_agent_docs,
+        },
+        .team = .{
+            .author_count = ins.team.author_count,
+            .active_authors_90d = ins.team.active_authors_90d,
+            .dir_owners = take(team.DirOwner, ins.team.dir_owners, limit),
+            .collaborations = take(team.Collaboration, ins.team.collaborations, limit),
+        },
+        .risks = take(risk.RiskEntry, ins.risks, limit),
+    };
+    try std.json.Stringify.value(result, .{}, w);
     try w.print("\n", .{});
 }
 
-pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
+fn textTruncation(w: *std.Io.Writer, indent: []const u8, shown: usize, total: usize) !void {
+    if (shown < total) {
+        try w.print("{s}(showing {d} of {d}; use --all for the complete result)\n", .{ indent, shown, total });
+    }
+}
+
+pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
     try w.print("Repository Insight: {s}\n", .{ins.repo});
     try w.print("==================================================\n", .{});
 
     try w.print("\n## Risk (hotness x ownership concentration x size)\n", .{});
-    for (ins.risks[0..@min(top, ins.risks.len)]) |r| {
+    const risks = take(risk.RiskEntry, ins.risks, limit);
+    for (risks) |r| {
         try w.print("  {d:.2}  {s}  (owner {s} {d:.0}%, {d} lines)\n", .{
             r.risk, r.path, r.owner, r.owner_share * 100, r.lines,
         });
     }
+    try textTruncation(w, "  ", risks.len, ins.risks.len);
 
     try w.print("\n## Hotspots (recency-weighted change frequency)\n", .{});
-    for (ins.hotspots[0..@min(top, ins.hotspots.len)]) |h| {
+    const hotspots = take(hotspot.Hotspot, ins.hotspots, limit);
+    for (hotspots) |h| {
         try w.print("  {d:.2}  {s}  ({d} changes)\n", .{ h.score, h.path, h.changes });
     }
+    try textTruncation(w, "  ", hotspots.len, ins.hotspots.len);
 
     try w.print("\n## Ownership\n", .{});
     try w.print("  Bus factor: {d}\n", .{ins.ownership.bus_factor});
     try w.print("  Top owners:\n", .{});
-    for (ins.ownership.top_authors[0..@min(top, ins.ownership.top_authors.len)]) |ta| {
+    const top_authors = take(ownership.AuthorFiles, ins.ownership.top_authors, limit);
+    for (top_authors) |ta| {
         try w.print("    {s}: primary owner of {d} files\n", .{ ta.author, ta.owned_files });
     }
+    try textTruncation(w, "    ", top_authors.len, ins.ownership.top_authors.len);
     try w.print("  Knowledge silos (owner share >= {d:.0}%, >= {d} changes):\n", .{
         ownership.silo_share_threshold * 100, ownership.silo_min_changes,
     });
     var shown: usize = 0;
+    const silo_total = siloCount(ins.ownership.files);
     for (ins.ownership.files) |f| {
         if (!f.is_silo) continue;
-        if (shown == top) break;
+        if (limit) |n| {
+            if (shown == n) break;
+        }
         try w.print("    {s}  owner {s} ({d:.0}%, {d} changes)\n", .{
             f.path, f.owner, f.owner_share * 100, f.changes,
         });
         shown += 1;
     }
-    if (shown == 0 and top > 0) try w.print("    (none)\n", .{});
+    if (silo_total == 0) try w.print("    (none)\n", .{});
+    try textTruncation(w, "    ", shown, silo_total);
 
     try w.print("\n## Coupling (files that change together)\n", .{});
-    for (ins.coupling[0..@min(top, ins.coupling.len)]) |p| {
+    const pairs = take(coupling.Pair, ins.coupling, limit);
+    for (pairs) |p| {
         try w.print("  {s} <-> {s}  ({d} co-changes, {d:.0}% confidence)\n", .{
             p.a, p.b, p.co_changes, p.confidence * 100,
         });
     }
     if (ins.coupling.len == 0) try w.print("  (none)\n", .{});
+    try textTruncation(w, "  ", pairs.len, ins.coupling.len);
 
     const s = ins.structure;
     try w.print("\n## Structure\n", .{});
@@ -77,9 +162,11 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
         if (s.has_readme) "yes" else "no",
         if (s.has_agent_docs) "yes" else "no",
     });
-    for (s.long_files[0..@min(top, s.long_files.len)]) |f| {
+    const long_files = take(structure.FileInfo, s.long_files, limit);
+    for (long_files) |f| {
         try w.print("    {d} lines  {s}\n", .{ f.lines, f.path });
     }
+    try textTruncation(w, "    ", long_files.len, s.long_files.len);
 
     const t = ins.team;
     try w.print("\n## Team\n", .{});
@@ -87,16 +174,139 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
         t.author_count, t.active_authors_90d,
     });
     try w.print("  Directory leads:\n", .{});
-    for (t.dir_owners[0..@min(top, t.dir_owners.len)]) |o| {
+    const dir_owners = take(team.DirOwner, t.dir_owners, limit);
+    for (dir_owners) |o| {
         try w.print("    {s}/  {s} ({d:.0}% of {d} commits)\n", .{
             o.dir, o.author, o.share * 100, o.total_commits,
         });
     }
+    try textTruncation(w, "    ", dir_owners.len, t.dir_owners.len);
     try w.print("  Collaboration pairs:\n", .{});
-    for (t.collaborations[0..@min(top, t.collaborations.len)]) |c| {
+    const collaborations = take(team.Collaboration, t.collaborations, limit);
+    for (collaborations) |c| {
         try w.print("    {s} <-> {s}: {d} shared files\n", .{ c.a, c.b, c.shared_files });
     }
     if (t.collaborations.len == 0) try w.print("    (none)\n", .{});
+    try textTruncation(w, "    ", collaborations.len, t.collaborations.len);
+}
+
+fn markdownCell(w: *std.Io.Writer, value: []const u8) !void {
+    for (value) |ch| switch (ch) {
+        '|', '\\', '`', '*', '_', '[', ']' => try w.print("\\{c}", .{ch}),
+        '\n', '\r' => try w.print(" ", .{}),
+        else => try w.print("{c}", .{ch}),
+    };
+}
+
+fn markdownTruncation(w: *std.Io.Writer, shown: usize, total: usize) !void {
+    if (shown < total) {
+        try w.print("\n_Showing {d} of {d}; use `--all` for the complete result._\n", .{ shown, total });
+    }
+}
+
+pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
+    try w.print("# Repository Insight\n\nRepository: ", .{});
+    try markdownCell(w, ins.repo);
+    try w.print("\n\n## Risk\n\nHotness x ownership concentration x size.\n\n| Score | File | Owner | Share | Lines |\n| ---: | --- | --- | ---: | ---: |\n", .{});
+    const risks = take(risk.RiskEntry, ins.risks, limit);
+    for (risks) |r| {
+        try w.print("| {d:.2} | ", .{r.risk});
+        try markdownCell(w, r.path);
+        try w.print(" | ", .{});
+        try markdownCell(w, r.owner);
+        try w.print(" | {d:.0}% | {d} |\n", .{ r.owner_share * 100, r.lines });
+    }
+    try markdownTruncation(w, risks.len, ins.risks.len);
+
+    try w.print("\n## Hotspots\n\nRecency-weighted change frequency.\n\n| Score | File | Changes |\n| ---: | --- | ---: |\n", .{});
+    const hotspots = take(hotspot.Hotspot, ins.hotspots, limit);
+    for (hotspots) |h| {
+        try w.print("| {d:.2} | ", .{h.score});
+        try markdownCell(w, h.path);
+        try w.print(" | {d} |\n", .{h.changes});
+    }
+    try markdownTruncation(w, hotspots.len, ins.hotspots.len);
+
+    try w.print("\n## Ownership\n\nBus factor: **{d}**\n\n### Top Owners\n\n| Author | Primary owner of |\n| --- | ---: |\n", .{ins.ownership.bus_factor});
+    const authors = take(ownership.AuthorFiles, ins.ownership.top_authors, limit);
+    for (authors) |author| {
+        try w.print("| ", .{});
+        try markdownCell(w, author.author);
+        try w.print(" | {d} files |\n", .{author.owned_files});
+    }
+    try markdownTruncation(w, authors.len, ins.ownership.top_authors.len);
+
+    try w.print("\n### Knowledge Silos\n\nOwner share >= {d:.0}%, at least {d} changes.\n\n| File | Owner | Share | Changes |\n| --- | --- | ---: | ---: |\n", .{
+        ownership.silo_share_threshold * 100, ownership.silo_min_changes,
+    });
+    var silos_shown: usize = 0;
+    const silos_total = siloCount(ins.ownership.files);
+    for (ins.ownership.files) |file| {
+        if (!file.is_silo) continue;
+        if (limit) |n| if (silos_shown == n) break;
+        try w.print("| ", .{});
+        try markdownCell(w, file.path);
+        try w.print(" | ", .{});
+        try markdownCell(w, file.owner);
+        try w.print(" | {d:.0}% | {d} |\n", .{ file.owner_share * 100, file.changes });
+        silos_shown += 1;
+    }
+    if (silos_total == 0) try w.print("| None | | | |\n", .{});
+    try markdownTruncation(w, silos_shown, silos_total);
+
+    try w.print("\n## Coupling\n\nFiles that change together.\n\n| File A | File B | Co-changes | Confidence |\n| --- | --- | ---: | ---: |\n", .{});
+    const pairs = take(coupling.Pair, ins.coupling, limit);
+    for (pairs) |pair| {
+        try w.print("| ", .{});
+        try markdownCell(w, pair.a);
+        try w.print(" | ", .{});
+        try markdownCell(w, pair.b);
+        try w.print(" | {d} | {d:.0}% |\n", .{ pair.co_changes, pair.confidence * 100 });
+    }
+    if (ins.coupling.len == 0) try w.print("| None | | | |\n", .{});
+    try markdownTruncation(w, pairs.len, ins.coupling.len);
+
+    const s = ins.structure;
+    try w.print("\n## Structure\n\n| Files | Average lines | Long files (>{d}) | Max depth | README | Agent docs |\n| ---: | ---: | ---: | ---: | --- | --- |\n| {d} | {d:.0} | {d} ({d:.0}%) | {d} | {s} | {s} |\n", .{
+        structure.long_file_threshold, s.total_files, s.avg_file_lines,                  s.long_files.len,
+        s.long_file_ratio * 100,       s.max_depth,   if (s.has_readme) "yes" else "no", if (s.has_agent_docs) "yes" else "no",
+    });
+    const long_files = take(structure.FileInfo, s.long_files, limit);
+    if (s.long_files.len > 0) {
+        try w.print("\n### Long Files\n\n| Lines | File |\n| ---: | --- |\n", .{});
+        for (long_files) |file| {
+            try w.print("| {d} | ", .{file.lines});
+            try markdownCell(w, file.path);
+            try w.print(" |\n", .{});
+        }
+        try markdownTruncation(w, long_files.len, s.long_files.len);
+    }
+
+    const t = ins.team;
+    try w.print("\n## Team\n\nAuthors: **{d} total**, **{d} active** in the last 90 days.\n\n### Directory Leads\n\n| Directory | Lead | Share | Commits |\n| --- | --- | ---: | ---: |\n", .{
+        t.author_count, t.active_authors_90d,
+    });
+    const owners = take(team.DirOwner, t.dir_owners, limit);
+    for (owners) |owner| {
+        try w.print("| ", .{});
+        try markdownCell(w, owner.dir);
+        try w.print("/ | ", .{});
+        try markdownCell(w, owner.author);
+        try w.print(" | {d:.0}% | {d} |\n", .{ owner.share * 100, owner.total_commits });
+    }
+    try markdownTruncation(w, owners.len, t.dir_owners.len);
+
+    try w.print("\n### Collaboration Pairs\n\n| Author A | Author B | Shared files |\n| --- | --- | ---: |\n", .{});
+    const collaborations = take(team.Collaboration, t.collaborations, limit);
+    for (collaborations) |pair| {
+        try w.print("| ", .{});
+        try markdownCell(w, pair.a);
+        try w.print(" | ", .{});
+        try markdownCell(w, pair.b);
+        try w.print(" | {d} |\n", .{pair.shared_files});
+    }
+    if (t.collaborations.len == 0) try w.print("| None | | |\n", .{});
+    try markdownTruncation(w, collaborations.len, t.collaborations.len);
 }
 
 // ---- tests ----
@@ -170,10 +380,39 @@ test "renderJson: valid json with expected keys" {
     var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer aw.deinit();
 
-    try renderJson(&aw.writer, sampleInsight());
+    try renderJson(&aw.writer, sampleInsight(), 10);
     const out = aw.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"row_limit\":10") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"risks\":") != null);
+}
+
+test "renderJson: limit truncates arrays and reports totals" {
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+
+    try renderJson(&aw.writer, sampleInsight(), 0);
+    const out = aw.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"hotspots\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"hotspots\":[]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") == null);
+}
+
+test "renderMarkdown: tables and cells are valid markdown" {
+    var aw: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+
+    var insight = sampleInsight();
+    insight.repo = "/tmp/sample|repo";
+    try renderMarkdown(&aw.writer, insight, 10);
+    const out = aw.written();
+    try std.testing.expect(std.mem.indexOf(u8, out, "# Repository Insight") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "| Score | File | Owner |") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "sample\\|repo") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
 }
 
 test "renderText: top limits every variable-length section" {

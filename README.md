@@ -35,7 +35,8 @@ Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
 
 ## Usage
 
-    fysis [repo_path] [--since 2025-01-01] [--top 10] [--json]
+    fysis [repo_path] [-f text|markdown|json] [-o <path>]
+          [--top 10 | --all] [--since 2025-01-01]
           [--exclude <glob>] [--no-default-excludes]
 
 Lockfiles (Cargo.lock, package-lock.json, yarn.lock, go.sum, ...) are
@@ -49,8 +50,19 @@ without `/` matches file names at any depth (`--exclude 'CHANGELOG*'`,
 against the repository toplevel. During development, `zig build run -- <args>`
 works too.
 
-`--top` limits rows in each text section. JSON output always contains the
-complete result so downstream tools do not lose data implicitly.
+Text is written to stdout by default. Select Markdown or JSON with
+`-f/--format`; `--json` remains an alias for `--format json`. Use `-o/--output`
+to write to a file. When the output path is an existing directory, fysis uses
+`<repo>-fysis-report.txt`, `.md`, or `.json` as the file name. `-o -` explicitly
+selects stdout.
+
+Every format shows up to 10 rows per variable-length section by default. Change
+the limit with `--top`, or use `-a/--all` for the complete result. JSON includes
+`meta.row_limit`, `meta.complete`, and full collection counts in `meta.totals`,
+so consumers can detect truncation without guessing.
+
+    fysis . -f markdown -o .
+    fysis . -f json --all -o report.json
 
 ## Metric details
 
@@ -69,8 +81,9 @@ complete result so downstream tools do not lose data implicitly.
 - GitHub-style authors ending in `[bot]` are ignored when human contributors
   exist at the same scope. Bot-only files, directories, and repositories keep
   their bot ownership instead of becoming unowned.
-- Text output summarizes primary owners and silos. JSON includes complete
-  per-file ownership data and all unrounded metric values.
+- Text and Markdown summarize primary owners and silos. JSON includes per-file
+  ownership data and unrounded metric values, subject to the same row limit as
+  other formats.
 
 ## Known limitations
 
