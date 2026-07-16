@@ -67,7 +67,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, top: usize) !void {
     if (ins.coupling.len == 0) try w.print("  (none)\n", .{});
 
     const s = ins.structure;
-    try w.print("\n## AI readability: {d}/100\n", .{s.score});
+    try w.print("\n## Structure\n", .{});
     try w.print("  Files: {d}, avg {d:.0} lines, long files (>{d}): {d} ({d:.0}%)\n", .{
         s.total_files,    s.avg_file_lines,        structure.long_file_threshold,
         s.long_files.len, s.long_file_ratio * 100,
@@ -128,7 +128,6 @@ fn sampleInsight() Insight {
             .max_depth = 3,
             .has_readme = true,
             .has_agent_docs = false,
-            .score = 90,
         },
         .team = .{
             .author_count = 3,
@@ -160,7 +159,8 @@ test "renderText: all sections present" {
     try std.testing.expect(std.mem.indexOf(u8, out, "Bus factor: 2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "solo.zig") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Coupling") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "AI readability: 90/100") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "## Structure") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "AI readability") == null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "80% of 15 commits") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "alice@x") != null);

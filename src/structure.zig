@@ -17,8 +17,6 @@ pub const StructureReport = struct {
     max_depth: u32,
     has_readme: bool,
     has_agent_docs: bool,
-    /// AI readability score from 0 to 100.
-    score: u32,
 };
 
 pub fn scanFiles(
@@ -79,18 +77,6 @@ pub fn assess(alloc: Allocator, files: []const FileInfo) !StructureReport {
     const long_ratio: f64 = if (files.len == 0) 0 else @as(f64, @floatFromInt(long.items.len)) / n;
     const avg: f64 = if (files.len == 0) 0 else @as(f64, @floatFromInt(total_lines)) / n;
 
-    var score: f64 = 100;
-    score -= @min(40.0, long_ratio * 200.0);
-    if (avg > 300) {
-        score -= 20;
-    } else if (avg > 150) {
-        score -= 10;
-    }
-    if (max_depth > 6) score -= 15;
-    if (!has_readme) score -= 15;
-    if (!has_agent_docs) score -= 10;
-    if (score < 0) score = 0;
-
     return .{
         .total_files = @intCast(files.len),
         .total_lines = total_lines,
@@ -100,13 +86,12 @@ pub fn assess(alloc: Allocator, files: []const FileInfo) !StructureReport {
         .max_depth = max_depth,
         .has_readme = has_readme,
         .has_agent_docs = has_agent_docs,
-        .score = @intFromFloat(score),
     };
 }
 
 // ---- tests ----
 
-test "assess: clean small repo scores 100" {
+test "assess: reports a clean small repository" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -118,7 +103,6 @@ test "assess: clean small repo scores 100" {
         .{ .path = "src/util.zig", .lines = 120 },
     };
     const rep = try assess(a, &files);
-    try std.testing.expectEqual(@as(u32, 100), rep.score);
     try std.testing.expectEqual(@as(u32, 4), rep.total_files);
     try std.testing.expectEqual(@as(u32, 2), rep.max_depth);
     try std.testing.expect(rep.has_readme);
@@ -126,15 +110,11 @@ test "assess: clean small repo scores 100" {
     try std.testing.expectEqual(@as(usize, 0), rep.long_files.len);
 }
 
-test "assess: penalties accumulate deterministically" {
+test "assess: reports large-file ratio and average deterministically" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
-    // One of four files is long: ratio 0.25, penalty min(40, 50) = 40.
-    // Average (500+100+100+100)/4 = 200, so the >150 penalty is 10.
-    // No README costs 15, no agent docs costs 10, and depth 2 has no penalty.
-    // score = 100-40-10-15-10 = 25
     const files = [_]FileInfo{
         .{ .path = "src/god.zig", .lines = 500 },
         .{ .path = "src/a.zig", .lines = 100 },
@@ -142,10 +122,10 @@ test "assess: penalties accumulate deterministically" {
         .{ .path = "src/c.zig", .lines = 100 },
     };
     const rep = try assess(a, &files);
-    try std.testing.expectEqual(@as(u32, 25), rep.score);
     try std.testing.expectEqual(@as(usize, 1), rep.long_files.len);
     try std.testing.expectEqualStrings("src/god.zig", rep.long_files[0].path);
     try std.testing.expectApproxEqAbs(@as(f64, 0.25), rep.long_file_ratio, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f64, 200), rep.avg_file_lines, 0.0001);
 }
 
 test "scanFiles: counts lines and skips binary" {
@@ -183,6 +163,4 @@ test "assess: empty file list does not divide by zero" {
     const rep = try assess(a, &.{});
     try std.testing.expectEqual(@as(u32, 0), rep.total_files);
     try std.testing.expectEqual(@as(f64, 0), rep.avg_file_lines);
-    // Only the missing README (-15) and agent docs (-10) penalties apply.
-    try std.testing.expectEqual(@as(u32, 75), rep.score);
 }

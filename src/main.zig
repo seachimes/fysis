@@ -17,7 +17,7 @@ const usage =
     \\
     \\Extracts decision-grade insight from a git repository:
     \\risk ranking, hotspots, knowledge silos / bus factor,
-    \\change coupling, AI readability, team structure.
+    \\change coupling, repository structure, team structure.
     \\
     \\options:
     \\  --since <date>          limit history, e.g. 2025-01-01

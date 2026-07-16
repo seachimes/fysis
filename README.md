@@ -13,7 +13,7 @@ means for risk.
 - **Hotspots** — recency-weighted change frequency (90-day half-life)
 - **Ownership** — primary owners, knowledge silos, repository bus factor
 - **Coupling** — file pairs that habitually change together
-- **AI readability** — 0-100 score: long-file ratio, dir depth, README/agent docs
+- **Structure** — file size distribution, path depth, README and agent docs
 - **Team** — directory leads, active authors, collaboration pairs
 
 ## Install
@@ -62,7 +62,7 @@ complete result so downstream tools do not lose data implicitly.
 - **Coupling** requires at least three co-changes and 60% confidence. Commits
   touching more than 30 files are treated as bulk changes and ignored.
 - **Hotspots**, **Ownership**, **Coupling**, and **Team** analyze matching git
-  history and may include deleted files. **AI readability** and **Risk** use
+  history and may include deleted files. **Structure** and **Risk** use
   files in the current working tree.
 - Excluded paths are removed before metrics are computed. A commit with no
   remaining paths does not contribute to author or activity counts.
