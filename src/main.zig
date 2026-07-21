@@ -14,7 +14,7 @@ const filter = @import("filter.zig");
 const progress = @import("progress.zig");
 const profiling = @import("profile.zig");
 
-const version = "0.5.0";
+const version = "0.5.1";
 
 const Format = enum {
     text,
@@ -57,7 +57,7 @@ const usage =
     \\                          no '/' = match any path component)
     \\  --include-deleted       include deleted and renamed paths in history
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
-    \\  --ownership-weight <w>  churn (default) or changes
+    \\  --ownership-weight <w>  lines (default) or changes
     \\  --scan-workers <n>      concurrent file scans, 1-8 (default 2)
     \\  --profile               print per-phase analysis timings to stderr
     \\  -q, --quiet             hide analysis progress
@@ -104,7 +104,7 @@ fn parseScanWorkers(value: []const u8) error{ InvalidNumber, OutOfRange }!usize 
 }
 
 fn parseOwnershipWeight(value: []const u8) ?model.OwnershipWeight {
-    if (std.mem.eql(u8, value, "churn")) return .churn;
+    if (std.mem.eql(u8, value, "lines") or std.mem.eql(u8, value, "churn")) return .lines;
     if (std.mem.eql(u8, value, "changes")) return .changes;
     return null;
 }
@@ -126,7 +126,7 @@ pub fn main(init: std.process.Init) !void {
     var use_default_excludes = true;
     var quiet = false;
     var show_profile = false;
-    var ownership_weight: model.OwnershipWeight = .churn;
+    var ownership_weight: model.OwnershipWeight = .lines;
     var scan_workers = file_scan.default_workers;
     var current_only = false;
     var include_deleted = false;
@@ -170,7 +170,7 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--ownership-weight")) {
             const value = it.next() orelse std.process.fatal("--ownership-weight requires a value", .{});
             ownership_weight = parseOwnershipWeight(value) orelse
-                std.process.fatal("unsupported ownership weight '{s}' (expected churn or changes)", .{value});
+                std.process.fatal("unsupported ownership weight '{s}' (expected lines or changes)", .{value});
         } else if (std.mem.eql(u8, arg, "--scan-workers")) {
             const value = it.next() orelse std.process.fatal("--scan-workers requires a value", .{});
             scan_workers = parseScanWorkers(value) catch |err| switch (err) {
@@ -336,8 +336,9 @@ test "parseScanWorkers validates the supported range" {
 }
 
 test "parseOwnershipWeight accepts documented values" {
-    try std.testing.expectEqual(model.OwnershipWeight.churn, parseOwnershipWeight("churn").?);
+    try std.testing.expectEqual(model.OwnershipWeight.lines, parseOwnershipWeight("lines").?);
     try std.testing.expectEqual(model.OwnershipWeight.changes, parseOwnershipWeight("changes").?);
+    try std.testing.expectEqual(model.OwnershipWeight.lines, parseOwnershipWeight("churn").?);
     try std.testing.expectEqual(@as(?model.OwnershipWeight, null), parseOwnershipWeight("fast"));
 }
 

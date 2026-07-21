@@ -406,7 +406,7 @@ test "renderText: all sections present" {
 
     try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "Ownership weighting: line churn (logarithmic)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Ownership weighting: changed lines (logarithmic)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Relative Risk Priority") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
@@ -429,7 +429,7 @@ test "renderJson: valid json with expected keys" {
     try std.testing.expect(std.mem.indexOf(u8, out, "\"row_limit\":10") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"current_files\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"ownership_weight\":\"churn\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"ownership_weight\":\"lines\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);

@@ -71,7 +71,7 @@ pub fn parseLog(alloc: Allocator, raw: []const u8, ownership_weight: model.Owner
         var added: u32 = 0;
         var deleted: u32 = 0;
         const path_raw = switch (ownership_weight) {
-            .churn => path: {
+            .lines => path: {
                 var cols = std.mem.splitScalar(u8, line, '\t');
                 const added_s = cols.next() orelse continue;
                 const deleted_s = cols.next() orelse continue;
@@ -113,7 +113,7 @@ test "parseLog: single commit with two files" {
     const raw = "\x01abc123\x02Alice\x02alice@example.com\x021700000000\n" ++
         "10\t2\tsrc/main.zig\n" ++
         "5\t0\tREADME.md\n";
-    const commits = try parseLog(a, raw, .churn);
+    const commits = try parseLog(a, raw, .lines);
     try std.testing.expectEqual(@as(usize, 1), commits.len);
     try std.testing.expectEqualStrings("abc123", commits[0].hash);
     try std.testing.expectEqualStrings("Alice", commits[0].author_name);
@@ -136,7 +136,7 @@ test "parseLog: multiple commits and blank separators" {
         "\n" ++
         "\x01c2\x02B\x02b@x\x02200\n" ++
         "2\t0\tf2\n";
-    const commits = try parseLog(a, raw, .churn);
+    const commits = try parseLog(a, raw, .lines);
     try std.testing.expectEqual(@as(usize, 2), commits.len);
     try std.testing.expectEqualStrings("c2", commits[1].hash);
     try std.testing.expectEqual(@as(usize, 1), commits[1].changes.len);
@@ -149,7 +149,7 @@ test "parseLog: binary file numstat is kept with zero counts" {
 
     const raw = "\x01c1\x02A\x02a@x\x02100\n" ++
         "-\t-\tassets/logo.png\n";
-    const commits = try parseLog(a, raw, .churn);
+    const commits = try parseLog(a, raw, .lines);
     try std.testing.expectEqual(@as(usize, 1), commits[0].changes.len);
     try std.testing.expectEqualStrings("assets/logo.png", commits[0].changes[0].path);
     try std.testing.expectEqual(@as(u32, 0), commits[0].changes[0].added);
@@ -174,7 +174,7 @@ test "parseLog: rename numstat line is normalized" {
 
     const raw = "\x01c1\x02A\x02a@x\x02100\n" ++
         "3\t3\tsrc/{util => core}/mem.zig\n";
-    const commits = try parseLog(a, raw, .churn);
+    const commits = try parseLog(a, raw, .lines);
     try std.testing.expectEqualStrings("src/core/mem.zig", commits[0].changes[0].path);
 }
 

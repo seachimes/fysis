@@ -1,10 +1,10 @@
 pub const OwnershipWeight = enum {
-    churn,
+    lines,
     changes,
 
     pub fn description(weight: OwnershipWeight) []const u8 {
         return switch (weight) {
-            .churn => "line churn (logarithmic)",
+            .lines => "changed lines (logarithmic)",
             .changes => "change events (one per commit)",
         };
     }
