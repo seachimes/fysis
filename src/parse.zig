@@ -35,7 +35,7 @@ pub fn normalizeRename(alloc: Allocator, path: []const u8) ![]const u8 {
     return path;
 }
 
-pub fn parseLog(alloc: Allocator, raw: []const u8) ![]model.Commit {
+pub fn parseLog(alloc: Allocator, raw: []const u8, ownership_weight: model.OwnershipWeight) ![]model.Commit {
     var commits: std.ArrayList(model.Commit) = .empty;
     var changes: std.ArrayList(model.FileChange) = .empty;
     var cur: ?model.Commit = null;
@@ -68,14 +68,22 @@ pub fn parseLog(alloc: Allocator, raw: []const u8) ![]model.Commit {
         }
         if (cur == null) continue; // Ignore unrelated lines before the first header.
 
-        var cols = std.mem.splitScalar(u8, line, '\t');
-        const added_s = cols.next() orelse continue;
-        const deleted_s = cols.next() orelse continue;
-        const path_raw = cols.rest();
+        var added: u32 = 0;
+        var deleted: u32 = 0;
+        const path_raw = switch (ownership_weight) {
+            .churn => path: {
+                var cols = std.mem.splitScalar(u8, line, '\t');
+                const added_s = cols.next() orelse continue;
+                const deleted_s = cols.next() orelse continue;
+                const path = cols.rest();
+                // Binary files use "-" in numstat.
+                added = std.fmt.parseInt(u32, added_s, 10) catch 0;
+                deleted = std.fmt.parseInt(u32, deleted_s, 10) catch 0;
+                break :path path;
+            },
+            .changes => line,
+        };
         if (path_raw.len == 0) continue;
-        // Binary files use "-" in numstat, so treat them as zero additions.
-        const added = std.fmt.parseInt(u32, added_s, 10) catch 0;
-        const deleted = std.fmt.parseInt(u32, deleted_s, 10) catch 0;
         try changes.append(alloc, .{
             .path = try normalizeRename(alloc, path_raw),
             .added = added,
@@ -105,7 +113,7 @@ test "parseLog: single commit with two files" {
     const raw = "\x01abc123\x02Alice\x02alice@example.com\x021700000000\n" ++
         "10\t2\tsrc/main.zig\n" ++
         "5\t0\tREADME.md\n";
-    const commits = try parseLog(a, raw);
+    const commits = try parseLog(a, raw, .churn);
     try std.testing.expectEqual(@as(usize, 1), commits.len);
     try std.testing.expectEqualStrings("abc123", commits[0].hash);
     try std.testing.expectEqualStrings("Alice", commits[0].author_name);
@@ -128,7 +136,7 @@ test "parseLog: multiple commits and blank separators" {
         "\n" ++
         "\x01c2\x02B\x02b@x\x02200\n" ++
         "2\t0\tf2\n";
-    const commits = try parseLog(a, raw);
+    const commits = try parseLog(a, raw, .churn);
     try std.testing.expectEqual(@as(usize, 2), commits.len);
     try std.testing.expectEqualStrings("c2", commits[1].hash);
     try std.testing.expectEqual(@as(usize, 1), commits[1].changes.len);
@@ -141,7 +149,7 @@ test "parseLog: binary file numstat is kept with zero counts" {
 
     const raw = "\x01c1\x02A\x02a@x\x02100\n" ++
         "-\t-\tassets/logo.png\n";
-    const commits = try parseLog(a, raw);
+    const commits = try parseLog(a, raw, .churn);
     try std.testing.expectEqual(@as(usize, 1), commits[0].changes.len);
     try std.testing.expectEqualStrings("assets/logo.png", commits[0].changes[0].path);
     try std.testing.expectEqual(@as(u32, 0), commits[0].changes[0].added);
@@ -166,6 +174,21 @@ test "parseLog: rename numstat line is normalized" {
 
     const raw = "\x01c1\x02A\x02a@x\x02100\n" ++
         "3\t3\tsrc/{util => core}/mem.zig\n";
-    const commits = try parseLog(a, raw);
+    const commits = try parseLog(a, raw, .churn);
     try std.testing.expectEqualStrings("src/core/mem.zig", commits[0].changes[0].path);
+}
+
+test "parseLog: change weighting parses paths without line counts" {
+    var arena = testArena();
+    defer arena.deinit();
+
+    const raw = "\x01c1\x02A\x02a@x\x02100\n" ++
+        "src/main.zig\n" ++
+        "src/{old => new}/util.zig\n";
+    const commits = try parseLog(arena.allocator(), raw, .changes);
+    try std.testing.expectEqual(@as(usize, 2), commits[0].changes.len);
+    try std.testing.expectEqualStrings("src/main.zig", commits[0].changes[0].path);
+    try std.testing.expectEqualStrings("src/new/util.zig", commits[0].changes[1].path);
+    try std.testing.expectEqual(@as(u32, 0), commits[0].changes[0].added);
+    try std.testing.expectEqual(@as(u32, 0), commits[0].changes[0].deleted);
 }

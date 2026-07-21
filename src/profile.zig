@@ -1,5 +1,6 @@
 const std = @import("std");
 const file_scan = @import("file_scan.zig");
+const model = @import("model.zig");
 
 const max_phases = 16;
 
@@ -13,6 +14,7 @@ pub const Counts = struct {
     changes: usize,
     tracked_files: usize,
     text_files: usize,
+    ownership_weight: model.OwnershipWeight,
     scan: file_scan.Stats,
 };
 
@@ -47,6 +49,7 @@ pub const Profile = struct {
             "\nProfile: {d} commits, {d} file changes, {d} tracked files, {d} text files\n",
             .{ counts.commits, counts.changes, counts.tracked_files, counts.text_files },
         );
+        try writer.print("Ownership weighting: {s}\n", .{counts.ownership_weight.description()});
         try writer.print(
             "Scan: {d} bytes read, {d} workers, {d} binary, {d} oversized, {d} non-regular, {d} unreadable\n",
             .{
@@ -81,6 +84,7 @@ test "profile writes phase timings and input counts" {
         .changes = 3,
         .tracked_files = 4,
         .text_files = 4,
+        .ownership_weight = .changes,
         .scan = .{
             .bytes_read = 1024,
             .binary_files = 1,
@@ -91,6 +95,7 @@ test "profile writes phase timings and input counts" {
         },
     });
     try std.testing.expect(std.mem.indexOf(u8, output.written(), "2 commits, 3 file changes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output.written(), "change events (one per commit)") != null);
     try std.testing.expect(std.mem.indexOf(u8, output.written(), "scan files:") != null);
     try std.testing.expect(std.mem.indexOf(u8, output.written(), "1024 bytes read, 2 workers") != null);
     try std.testing.expect(std.mem.indexOf(u8, output.written(), "total analysis:") != null);

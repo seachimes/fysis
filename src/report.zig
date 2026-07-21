@@ -49,6 +49,7 @@ pub fn renderJson(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
         .row_limit = limit,
         .complete = !isTruncated(ins, limit),
         .history_scope = ins.history_scope,
+        .ownership_weight = ins.ownership.weight,
         .totals = .{
             .risks = ins.risks.len,
             .hotspots = ins.hotspots.len,
@@ -108,6 +109,7 @@ pub fn renderText(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
         .all_committed_paths => "all committed paths",
         .current_files => "current tracked files only",
     }});
+    try w.print("Ownership weighting: {s}\n", .{ins.ownership.weight.description()});
     try w.print("==================================================\n", .{});
 
     try w.print("\n## Relative Risk Priority (hotness x ownership concentration x size)\n", .{});
@@ -230,6 +232,7 @@ pub fn renderMarkdown(w: *std.Io.Writer, ins: Insight, limit: ?usize) !void {
         .all_committed_paths => "all committed paths",
         .current_files => "current tracked files only",
     }});
+    try w.print("\n\nOwnership weighting: {s}", .{ins.ownership.weight.description()});
     try w.print("\n\n## Relative Risk Priority\n\nHotness x ownership concentration x size, normalized within this repository.\n\n| Score | File | Owner | Share | Lines |\n| ---: | --- | --- | ---: | ---: |\n", .{});
     const risks = take(risk.RiskEntry, ins.risks, limit);
     for (risks) |r| {
@@ -403,6 +406,7 @@ test "renderText: all sections present" {
 
     try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Ownership weighting: line churn (logarithmic)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Relative Risk Priority") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
@@ -425,6 +429,7 @@ test "renderJson: valid json with expected keys" {
     try std.testing.expect(std.mem.indexOf(u8, out, "\"row_limit\":10") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"current_files\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\"ownership_weight\":\"churn\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":2") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
@@ -453,12 +458,14 @@ test "renderMarkdown: tables and cells are valid markdown" {
     var insight = sampleInsight();
     insight.repo = "/tmp/sample|repo";
     insight.history_scope = .current_files;
+    insight.ownership.weight = .changes;
     try renderMarkdown(&aw.writer, insight, 10);
     const out = aw.written();
     try std.testing.expect(std.mem.indexOf(u8, out, "# Repository Insight") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "| Score | File | Owner |") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "sample\\|repo") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Ownership weighting: change events (one per commit)") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
 }
 

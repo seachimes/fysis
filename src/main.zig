@@ -1,4 +1,5 @@
 const std = @import("std");
+const model = @import("model.zig");
 const git = @import("git.zig");
 const parse = @import("parse.zig");
 const hotspot = @import("hotspot.zig");
@@ -13,7 +14,7 @@ const filter = @import("filter.zig");
 const progress = @import("progress.zig");
 const profiling = @import("profile.zig");
 
-const version = "0.4.2";
+const version = "0.5.0";
 
 const Format = enum {
     text,
@@ -56,6 +57,7 @@ const usage =
     \\                          no '/' = match any path component)
     \\  --include-deleted       include deleted and renamed paths in history
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
+    \\  --ownership-weight <w>  churn (default) or changes
     \\  --scan-workers <n>      concurrent file scans, 1-8 (default 2)
     \\  --profile               print per-phase analysis timings to stderr
     \\  -q, --quiet             hide analysis progress
@@ -101,6 +103,12 @@ fn parseScanWorkers(value: []const u8) error{ InvalidNumber, OutOfRange }!usize 
     return workers;
 }
 
+fn parseOwnershipWeight(value: []const u8) ?model.OwnershipWeight {
+    if (std.mem.eql(u8, value, "churn")) return .churn;
+    if (std.mem.eql(u8, value, "changes")) return .changes;
+    return null;
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var arena_state = std.heap.ArenaAllocator.init(init.gpa);
@@ -118,6 +126,7 @@ pub fn main(init: std.process.Init) !void {
     var use_default_excludes = true;
     var quiet = false;
     var show_profile = false;
+    var ownership_weight: model.OwnershipWeight = .churn;
     var scan_workers = file_scan.default_workers;
     var current_only = false;
     var include_deleted = false;
@@ -158,6 +167,10 @@ pub fn main(init: std.process.Init) !void {
             quiet = true;
         } else if (std.mem.eql(u8, arg, "--profile")) {
             show_profile = true;
+        } else if (std.mem.eql(u8, arg, "--ownership-weight")) {
+            const value = it.next() orelse std.process.fatal("--ownership-weight requires a value", .{});
+            ownership_weight = parseOwnershipWeight(value) orelse
+                std.process.fatal("unsupported ownership weight '{s}' (expected churn or changes)", .{value});
         } else if (std.mem.eql(u8, arg, "--scan-workers")) {
             const value = it.next() orelse std.process.fatal("--scan-workers requires a value", .{});
             scan_workers = parseScanWorkers(value) catch |err| switch (err) {
@@ -211,7 +224,7 @@ pub fn main(init: std.process.Init) !void {
     defer analysis_progress.stop();
     var analysis_profile = profiling.Profile.start(io, show_profile);
 
-    const raw_log = git.readLog(arena, io, repo_path, since) catch |err| switch (err) {
+    const raw_log = git.readLog(arena, io, repo_path, since, ownership_weight) catch |err| switch (err) {
         error.GitFailed => std.process.fatal("git log failed in '{s}' (empty repository?)", .{repo_path}),
         else => |e| return e,
     };
@@ -221,7 +234,7 @@ pub fn main(init: std.process.Init) !void {
     const raw_files = try git.listFiles(arena, io, repo_path);
     const paths = try filter.filterPaths(arena, try git.parseFileList(arena, raw_files), excludes.items);
     analysis_profile.mark("list/filter files");
-    const commits = try filter.filterCommits(arena, init.gpa, try parse.parseLog(arena, raw_log), .{
+    const commits = try filter.filterCommits(arena, init.gpa, try parse.parseLog(arena, raw_log, ownership_weight), .{
         .excludes = excludes.items,
         .current_paths = if (include_deleted) null else paths,
     });
@@ -233,7 +246,7 @@ pub fn main(init: std.process.Init) !void {
 
     const hotspots = try hotspot.compute(arena, init.gpa, commits, now);
     analysis_profile.mark("hotspots");
-    const own = try ownership.compute(arena, init.gpa, commits);
+    const own = try ownership.compute(arena, init.gpa, commits, ownership_weight);
     analysis_profile.mark("ownership");
     const pairs = try coupling.compute(arena, init.gpa, commits);
     analysis_profile.mark("coupling");
@@ -265,6 +278,7 @@ pub fn main(init: std.process.Init) !void {
             .changes = change_count,
             .tracked_files = paths.len,
             .text_files = infos.len,
+            .ownership_weight = ownership_weight,
             .scan = scan_result.stats,
         });
         try stderr.file_writer.interface.flush();
@@ -319,6 +333,12 @@ test "parseScanWorkers validates the supported range" {
     try std.testing.expectError(error.OutOfRange, parseScanWorkers("0"));
     try std.testing.expectError(error.OutOfRange, parseScanWorkers("9"));
     try std.testing.expectError(error.InvalidNumber, parseScanWorkers("two"));
+}
+
+test "parseOwnershipWeight accepts documented values" {
+    try std.testing.expectEqual(model.OwnershipWeight.churn, parseOwnershipWeight("churn").?);
+    try std.testing.expectEqual(model.OwnershipWeight.changes, parseOwnershipWeight("changes").?);
+    try std.testing.expectEqual(@as(?model.OwnershipWeight, null), parseOwnershipWeight("fast"));
 }
 
 test "defaultOutputPath uses repository name and format extension" {

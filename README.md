@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.4.2`.
+`FYSIS_VERSION=0.5.0`.
 
 ### From source
 
@@ -37,7 +37,8 @@ Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
 
     fysis [repo_path] [-f text|markdown|json] [-o <path>]
           [--top 10 | --all] [--since 2025-01-01]
-          [-x <glob>] [--include-deleted] [--no-default-excludes] [--quiet]
+          [-x <glob>] [--ownership-weight churn|changes]
+          [--include-deleted] [--no-default-excludes] [--quiet]
 
 Lockfiles (Cargo.lock, package-lock.json, yarn.lock, go.sum, ...) are
 excluded from all metrics by default — they are generated churn, not
@@ -74,6 +75,7 @@ so consumers can detect truncation without guessing.
     fysis . --include-deleted
     fysis . --profile -q
     fysis . --scan-workers 1
+    fysis . --ownership-weight changes
 
 `--profile` writes per-phase timings and analyzed input counts to stderr. Use it
 to distinguish Git history, current-file scanning, and metric computation costs
@@ -81,15 +83,24 @@ without changing the report written to stdout or `--output`. File scanning uses
 two concurrent workers by default to limit host load; set `--scan-workers` from
 1 to 8 to tune for the underlying storage. Non-regular file targets are skipped.
 
+Ownership uses `--ownership-weight churn` by default. It weights contributions
+with added and deleted line counts, preserving the magnitude of substantive
+changes. `--ownership-weight changes` instead gives each commit touching a file
+equal weight. That style avoids Git's full-history line diffs and can be much
+faster on large histories, but repeated small commits can outweigh one large
+change. Reports record the selected style; results from the two styles are not
+directly comparable.
+
 ## Metric details
 
 - **Relative risk priority** is a continuous, repository-local 0-1 ranking, not
   a failure probability or a cross-repository benchmark. It multiplies a
   logarithmically normalized hotspot score by weighted ownership concentration
   and current file size, which limits distortion from a single extreme hotspot.
-- **Ownership** weights each change as
+- **Ownership** uses logarithmic line churn by default, weighting each change as
   `1 + log2(1 + added lines + deleted lines)`. This credits maintenance and
   deletions while preventing a single bulk edit from dominating indefinitely.
+  The optional `changes` style weights each commit-file touch as one instead.
   A knowledge silo has at least 75% owner share and at least three changes.
 - **Bus factor** uses the Degree of Authorship model to identify significant
   human authors for each file, then removes the widest-coverage authors until
