@@ -20,7 +20,7 @@ pub fn readLog(
     // e.g. `nested/日本語.md` into `"nested/\343..."`, and consumers can mistake
     // the opening quote for part of the top-level directory name.
     const changes_format = switch (ownership_weight) {
-        .churn => "--numstat",
+        .lines => "--numstat",
         .changes => "--name-only",
     };
     try argv.appendSlice(gpa, &.{ "git", "-c", "core.quotePath=false", "log", changes_format, "--no-merges", log_format });
@@ -116,8 +116,8 @@ test "readLog + parseLog against a real temp repo" {
     try sh.run(gpa, io, tmp, &.{ "git", "add", "." });
     try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "first" });
 
-    const raw = try readLog(arena, io, tmp, null, .churn);
-    const commits = try parse.parseLog(arena, raw, .churn);
+    const raw = try readLog(arena, io, tmp, null, .lines);
+    const commits = try parse.parseLog(arena, raw, .lines);
     try std.testing.expectEqual(@as(usize, 1), commits.len);
     try std.testing.expectEqualStrings("t@example.com", commits[0].author_email);
     try std.testing.expectEqual(@as(usize, 1), commits[0].changes.len);
@@ -151,8 +151,8 @@ test "readLog + parseLog against a real temp repo" {
     try sh.run(gpa, io, tmp, &.{ "git", "add", "." });
     try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "non-ascii path" });
 
-    const unicode_raw = try readLog(arena, io, tmp, null, .churn);
-    const unicode_commits = try parse.parseLog(arena, unicode_raw, .churn);
+    const unicode_raw = try readLog(arena, io, tmp, null, .lines);
+    const unicode_commits = try parse.parseLog(arena, unicode_raw, .lines);
     try std.testing.expectEqualStrings("nested/日本語.md", unicode_commits[0].changes[0].path);
 
     const unicode_files_raw = try listFiles(arena, io, tmp);
@@ -170,7 +170,7 @@ test "readLog + parseLog against a real temp repo" {
 
     try sh.run(gpa, io, tmp, &.{ "git", "mv", "nested/日本語.md", "nested/renamed.md" });
     try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "rename path" });
-    inline for (.{ model.OwnershipWeight.churn, model.OwnershipWeight.changes }) |weight| {
+    inline for (.{ model.OwnershipWeight.lines, model.OwnershipWeight.changes }) |weight| {
         const rename_raw = try readLog(arena, io, tmp, null, weight);
         const rename_commits = try parse.parseLog(arena, rename_raw, weight);
         try std.testing.expectEqual(@as(usize, 1), rename_commits[0].changes.len);
