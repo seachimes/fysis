@@ -4,14 +4,16 @@ const parse = @import("parse.zig");
 const hotspot = @import("hotspot.zig");
 const ownership = @import("ownership.zig");
 const coupling = @import("coupling.zig");
+const file_scan = @import("file_scan.zig");
 const structure = @import("structure.zig");
 const team = @import("team.zig");
 const risk = @import("risk.zig");
 const report = @import("report.zig");
 const filter = @import("filter.zig");
 const progress = @import("progress.zig");
+const profiling = @import("profile.zig");
 
-const version = "0.4.1";
+const version = "0.4.2";
 
 const Format = enum {
     text,
@@ -54,6 +56,8 @@ const usage =
     \\                          no '/' = match any path component)
     \\  --include-deleted       include deleted and renamed paths in history
     \\  --no-default-excludes   include lockfiles (Cargo.lock, yarn.lock, ...)
+    \\  --scan-workers <n>      concurrent file scans, 1-8 (default 2)
+    \\  --profile               print per-phase analysis timings to stderr
     \\  -q, --quiet             hide analysis progress
     \\  --version               show version
     \\  -h, --help              show this help
@@ -91,6 +95,12 @@ fn render(w: *std.Io.Writer, format: Format, insight: report.Insight, limit: ?us
     }
 }
 
+fn parseScanWorkers(value: []const u8) error{ InvalidNumber, OutOfRange }!usize {
+    const workers = std.fmt.parseInt(usize, value, 10) catch return error.InvalidNumber;
+    if (workers == 0 or workers > file_scan.max_workers) return error.OutOfRange;
+    return workers;
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var arena_state = std.heap.ArenaAllocator.init(init.gpa);
@@ -107,6 +117,8 @@ pub fn main(init: std.process.Init) !void {
     var output: ?[]const u8 = null;
     var use_default_excludes = true;
     var quiet = false;
+    var show_profile = false;
+    var scan_workers = file_scan.default_workers;
     var current_only = false;
     var include_deleted = false;
     var excludes: std.ArrayList([]const u8) = .empty;
@@ -114,7 +126,7 @@ pub fn main(init: std.process.Init) !void {
 
     var it = try init.minimal.args.iterateAllocator(arena);
     defer it.deinit();
-    _ = it.next(); // argv0
+    _ = it.next(); // Skip argv[0].
     while (it.next()) |arg| {
         if (std.mem.eql(u8, arg, "--json")) {
             if (format_set and format != .json) {
@@ -144,6 +156,14 @@ pub fn main(init: std.process.Init) !void {
             use_default_excludes = false;
         } else if (std.mem.eql(u8, arg, "--quiet") or std.mem.eql(u8, arg, "-q")) {
             quiet = true;
+        } else if (std.mem.eql(u8, arg, "--profile")) {
+            show_profile = true;
+        } else if (std.mem.eql(u8, arg, "--scan-workers")) {
+            const value = it.next() orelse std.process.fatal("--scan-workers requires a value", .{});
+            scan_workers = parseScanWorkers(value) catch |err| switch (err) {
+                error.InvalidNumber => std.process.fatal("--scan-workers expects a number, got '{s}'", .{value}),
+                error.OutOfRange => std.process.fatal("--scan-workers expects a value from 1 to {d}", .{file_scan.max_workers}),
+            };
         } else if (std.mem.eql(u8, arg, "--current-only")) {
             current_only = true;
         } else if (std.mem.eql(u8, arg, "--include-deleted")) {
@@ -189,35 +209,66 @@ pub fn main(init: std.process.Init) !void {
 
     var analysis_progress = progress.AnalysisProgress.start(io, !quiet);
     defer analysis_progress.stop();
+    var analysis_profile = profiling.Profile.start(io, show_profile);
 
     const raw_log = git.readLog(arena, io, repo_path, since) catch |err| switch (err) {
         error.GitFailed => std.process.fatal("git log failed in '{s}' (empty repository?)", .{repo_path}),
         else => |e| return e,
     };
+    analysis_profile.mark("git log");
     if (use_default_excludes) try excludes.appendSlice(arena, &filter.default_excludes);
 
     const raw_files = try git.listFiles(arena, io, repo_path);
     const paths = try filter.filterPaths(arena, try git.parseFileList(arena, raw_files), excludes.items);
+    analysis_profile.mark("list/filter files");
     const commits = try filter.filterCommits(arena, init.gpa, try parse.parseLog(arena, raw_log), .{
         .excludes = excludes.items,
         .current_paths = if (include_deleted) null else paths,
     });
-    const infos = try structure.scanFiles(arena, init.gpa, io, repo_path, paths);
+    analysis_profile.mark("parse/filter history");
+    const scan_result = try file_scan.scan(arena, init.gpa, io, repo_path, paths, .{ .workers = scan_workers });
+    const infos = scan_result.files;
+    analysis_profile.mark("scan files");
     const now = std.Io.Timestamp.now(io, .real).toSeconds();
 
     const hotspots = try hotspot.compute(arena, init.gpa, commits, now);
+    analysis_profile.mark("hotspots");
     const own = try ownership.compute(arena, init.gpa, commits);
+    analysis_profile.mark("ownership");
+    const pairs = try coupling.compute(arena, init.gpa, commits);
+    analysis_profile.mark("coupling");
+    const structure_report = try structure.assess(arena, infos, paths.len);
+    analysis_profile.mark("structure");
+    const team_report = try team.compute(arena, init.gpa, commits, now);
+    analysis_profile.mark("team");
+    const risks = try risk.compute(arena, init.gpa, hotspots, own.files, infos);
+    analysis_profile.mark("risk");
     const insight: report.Insight = .{
         .repo = repo_path,
         .history_scope = if (include_deleted) .all_committed_paths else .current_files,
         .hotspots = hotspots,
         .ownership = own,
-        .coupling = try coupling.compute(arena, init.gpa, commits),
-        .structure = try structure.assess(arena, infos, paths.len),
-        .team = try team.compute(arena, init.gpa, commits, now),
-        .risks = try risk.compute(arena, init.gpa, hotspots, own.files, infos),
+        .coupling = pairs,
+        .structure = structure_report,
+        .team = team_report,
+        .risks = risks,
     };
     analysis_progress.stop();
+    if (show_profile) {
+        var change_count: usize = 0;
+        for (commits) |commit| change_count += commit.changes.len;
+        var profile_buffer: [1024]u8 = undefined;
+        const stderr = try io.lockStderr(&profile_buffer, .no_color);
+        defer io.unlockStderr();
+        try analysis_profile.write(&stderr.file_writer.interface, .{
+            .commits = commits.len,
+            .changes = change_count,
+            .tracked_files = paths.len,
+            .text_files = infos.len,
+            .scan = scan_result.stats,
+        });
+        try stderr.file_writer.interface.flush();
+    }
 
     const limit: ?usize = if (all) null else top;
     var buf: [8192]u8 = undefined;
@@ -242,6 +293,7 @@ test {
     _ = @import("hotspot.zig");
     _ = @import("ownership.zig");
     _ = @import("coupling.zig");
+    _ = @import("file_scan.zig");
     _ = @import("structure.zig");
     _ = @import("team.zig");
     _ = @import("risk.zig");
@@ -250,6 +302,7 @@ test {
     _ = @import("filter.zig");
     _ = @import("identity.zig");
     _ = @import("progress.zig");
+    _ = @import("profile.zig");
 }
 
 test "Format.parse accepts documented formats and alias" {
@@ -258,6 +311,14 @@ test "Format.parse accepts documented formats and alias" {
     try std.testing.expectEqual(Format.markdown, Format.parse("md").?);
     try std.testing.expectEqual(Format.json, Format.parse("json").?);
     try std.testing.expectEqual(@as(?Format, null), Format.parse("yaml"));
+}
+
+test "parseScanWorkers validates the supported range" {
+    try std.testing.expectEqual(@as(usize, 1), try parseScanWorkers("1"));
+    try std.testing.expectEqual(file_scan.max_workers, try parseScanWorkers("8"));
+    try std.testing.expectError(error.OutOfRange, parseScanWorkers("0"));
+    try std.testing.expectError(error.OutOfRange, parseScanWorkers("9"));
+    try std.testing.expectError(error.InvalidNumber, parseScanWorkers("two"));
 }
 
 test "defaultOutputPath uses repository name and format extension" {

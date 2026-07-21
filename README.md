@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.4.1`.
+`FYSIS_VERSION=0.4.2`.
 
 ### From source
 
@@ -72,6 +72,14 @@ so consumers can detect truncation without guessing.
     fysis . -f json --all -o report.json
     fysis . -x .claude -x .agents
     fysis . --include-deleted
+    fysis . --profile -q
+    fysis . --scan-workers 1
+
+`--profile` writes per-phase timings and analyzed input counts to stderr. Use it
+to distinguish Git history, current-file scanning, and metric computation costs
+without changing the report written to stdout or `--output`. File scanning uses
+two concurrent workers by default to limit host load; set `--scan-workers` from
+1 to 8 to tune for the underlying storage. Non-regular file targets are skipped.
 
 ## Metric details
 
