@@ -9,7 +9,10 @@ const log_format = "--pretty=format:\x01%H\x02%an\x02%ae\x02%at";
 pub fn readLog(gpa: Allocator, io: Io, repo_path: []const u8, since: ?[]const u8) ![]u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(gpa);
-    try argv.appendSlice(gpa, &.{ "git", "log", "--numstat", "--no-merges", log_format });
+    // Keep non-ASCII path bytes intact. Otherwise Git's default C quoting turns
+    // e.g. `nested/日本語.md` into `"nested/\343..."`, and consumers can mistake
+    // the opening quote for part of the top-level directory name.
+    try argv.appendSlice(gpa, &.{ "git", "-c", "core.quotePath=false", "log", "--numstat", "--no-merges", log_format });
     var since_buf: ?[]u8 = null;
     defer if (since_buf) |s| gpa.free(s);
     if (since) |s| {
@@ -20,7 +23,7 @@ pub fn readLog(gpa: Allocator, io: Io, repo_path: []const u8, since: ?[]const u8
 }
 
 pub fn listFiles(gpa: Allocator, io: Io, repo_path: []const u8) ![]u8 {
-    return runGit(gpa, io, repo_path, &.{ "git", "ls-files" });
+    return runGit(gpa, io, repo_path, &.{ "git", "-c", "core.quotePath=false", "ls-files" });
 }
 
 /// Absolute path returned by `git rev-parse --show-toplevel`, without its trailing newline.
@@ -125,4 +128,27 @@ test "readLog + parseLog against a real temp repo" {
 
     const top = try toplevel(arena, io, tmp ++ "/sub");
     try std.testing.expect(std.mem.endsWith(u8, top, "tmp-git-test-repo"));
+
+    // Do not let the user's core.quotePath setting leak quoted pseudo-directory
+    // names such as `"nested` into reports.
+    try sh.run(gpa, io, tmp, &.{ "git", "config", "core.quotePath", "true" });
+    try cwd.createDirPath(io, tmp ++ "/nested");
+    try cwd.writeFile(io, .{
+        .sub_path = tmp ++ "/nested/日本語.md",
+        .data = "hello\n",
+    });
+    try sh.run(gpa, io, tmp, &.{ "git", "add", "." });
+    try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "non-ascii path" });
+
+    const unicode_raw = try readLog(arena, io, tmp, null);
+    const unicode_commits = try parse.parseLog(arena, unicode_raw);
+    try std.testing.expectEqualStrings("nested/日本語.md", unicode_commits[0].changes[0].path);
+
+    const unicode_files_raw = try listFiles(arena, io, tmp);
+    const unicode_paths = try parseFileList(arena, unicode_files_raw);
+    var found_unicode_path = false;
+    for (unicode_paths) |path| {
+        if (std.mem.eql(u8, path, "nested/日本語.md")) found_unicode_path = true;
+    }
+    try std.testing.expect(found_unicode_path);
 }
