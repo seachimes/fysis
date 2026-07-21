@@ -1,6 +1,6 @@
 .{
     .name = .fysis,
-    .version = "0.4.2",
+    .version = "0.5.0",
     .minimum_zig_version = "0.16.0",
     .paths = .{""},
     .fingerprint = 0xede3bc87d8974cdf,

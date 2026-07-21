@@ -8,9 +8,14 @@ pub const silo_min_changes: u32 = 3;
 const doa_normalized_threshold: f64 = 0.75;
 const doa_absolute_threshold: f64 = 3.293;
 
-fn contributionWeight(change: model.FileChange) f64 {
-    const churn = @as(f64, @floatFromInt(@as(u64, change.added) + change.deleted));
-    return 1.0 + std.math.log2(1.0 + churn);
+fn contributionWeight(change: model.FileChange, ownership_weight: model.OwnershipWeight) f64 {
+    return switch (ownership_weight) {
+        .churn => weight: {
+            const churn = @as(f64, @floatFromInt(@as(u64, change.added) + change.deleted));
+            break :weight 1.0 + std.math.log2(1.0 + churn);
+        },
+        .changes => 1.0,
+    };
 }
 
 // Degree of Authorship coefficients and thresholds from Avelino et al. (ICPC 2016).
@@ -43,6 +48,7 @@ pub const BusFactorAuthor = struct {
 };
 
 pub const OwnershipReport = struct {
+    weight: model.OwnershipWeight = .churn,
     files: []FileOwnership,
     /// Human authors whose loss drops DOA file coverage below 50%.
     bus_factor: u32,
@@ -50,7 +56,12 @@ pub const OwnershipReport = struct {
     top_authors: []AuthorFiles,
 };
 
-pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const model.Commit) !OwnershipReport {
+pub fn compute(
+    result_alloc: Allocator,
+    temp_alloc: Allocator,
+    commits: []const model.Commit,
+    ownership_weight: model.OwnershipWeight,
+) !OwnershipReport {
     var temp_state = std.heap.ArenaAllocator.init(temp_alloc);
     defer temp_state.deinit();
     const temp = temp_state.allocator();
@@ -87,7 +98,7 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
             };
             const ag = try gop.value_ptr.authors.getOrPut(c.author_email);
             if (!ag.found_existing) ag.value_ptr.* = .{ .weight = 0, .changes = 0, .oldest_order = order };
-            ag.value_ptr.weight += contributionWeight(ch);
+            ag.value_ptr.weight += contributionWeight(ch, ownership_weight);
             ag.value_ptr.changes += 1;
             ag.value_ptr.oldest_order = order;
         }
@@ -246,6 +257,7 @@ pub fn compute(result_alloc: Allocator, temp_alloc: Allocator, commits: []const 
     }
 
     return .{
+        .weight = ownership_weight,
         .files = try out.toOwnedSlice(result_alloc),
         .bus_factor = bus,
         .bus_factor_authors = try bus_authors.toOwnedSlice(result_alloc),
@@ -285,13 +297,32 @@ test "compute: owner share uses logarithmic added and deleted churn" {
         try mkChurnCommit(a, "Alice", "alice@x", "f.zig", 63, 0),
         try mkChurnCommit(a, "Bob", "bob@x", "f.zig", 0, 15),
     };
-    const rep = try compute(a, std.testing.allocator, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits, .churn);
     try std.testing.expectEqual(@as(usize, 1), rep.files.len);
     const f = rep.files[0];
     try std.testing.expectEqualStrings("Alice", f.owner);
     try std.testing.expectApproxEqAbs(@as(f64, 7.0 / 12.0), f.owner_share, 0.0001);
     try std.testing.expectEqual(@as(u32, 2), f.author_count);
     try std.testing.expectEqual(@as(u32, 2), f.changes);
+}
+
+test "compute: change weighting favors repeated touches over line volume" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const commits = [_]model.Commit{
+        try mkChurnCommit(alloc, "Builder", "builder@example.com", "src/core.zig", 63, 0),
+        try mkChurnCommit(alloc, "Maintainer", "maintainer@example.com", "src/core.zig", 1, 0),
+        try mkChurnCommit(alloc, "Maintainer", "maintainer@example.com", "src/core.zig", 1, 0),
+    };
+    const churn = try compute(alloc, std.testing.allocator, &commits, .churn);
+    const changes = try compute(alloc, std.testing.allocator, &commits, .changes);
+
+    try std.testing.expectEqualStrings("Builder", churn.files[0].owner);
+    try std.testing.expectEqualStrings("Maintainer", changes.files[0].owner);
+    try std.testing.expectEqual(model.OwnershipWeight.churn, churn.weight);
+    try std.testing.expectEqual(model.OwnershipWeight.changes, changes.weight);
 }
 
 test "compute: silo requires high share AND enough changes" {
@@ -315,7 +346,7 @@ test "compute: silo requires high share AND enough changes" {
         try mkCommit(a, "alice@x", "shared.zig", 10),
         try mkCommit(a, "bob@x", "shared.zig", 10),
     });
-    const rep = try compute(a, std.testing.allocator, commits.items);
+    const rep = try compute(a, std.testing.allocator, commits.items, .churn);
     for (rep.files) |f| {
         if (std.mem.eql(u8, f.path, "solo.zig")) try std.testing.expect(f.is_silo);
         if (std.mem.eql(u8, f.path, "fresh.zig")) try std.testing.expect(!f.is_silo);
@@ -336,7 +367,7 @@ test "compute: bus factor removes authors until knowledge coverage drops below h
         try mkCommit(a, "bob@x", "b1.zig", 10),
         try mkCommit(a, "carol@x", "c1.zig", 10),
     };
-    const rep = try compute(a, std.testing.allocator, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits, .churn);
     try std.testing.expectEqual(@as(u32, 1), rep.bus_factor);
     try std.testing.expectEqualStrings("alice@x", rep.top_authors[0].author);
     try std.testing.expectEqual(@as(u32, 3), rep.top_authors[0].owned_files);
@@ -354,7 +385,7 @@ test "compute: bus factor accounts for shared file knowledge" {
         try commits.append(a, try mkCommit(a, "bob@x", "shared.zig", 1));
     }
 
-    const rep = try compute(a, std.testing.allocator, commits.items);
+    const rep = try compute(a, std.testing.allocator, commits.items, .churn);
     try std.testing.expectEqual(@as(u32, 2), rep.bus_factor);
     try std.testing.expectEqual(@as(usize, 2), rep.bus_factor_authors.len);
     try std.testing.expectEqualStrings("alice@x", rep.bus_factor_authors[0].author);
@@ -371,7 +402,7 @@ test "compute: contributor ties use author email for deterministic ownership" {
         try mkNamedCommit(a, "Zeta", "zeta@x", "f.zig", 9),
         try mkNamedCommit(a, "Alpha", "alpha@x", "f.zig", 9),
     };
-    const rep = try compute(a, std.testing.allocator, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits, .churn);
     try std.testing.expectEqualStrings("Alpha", rep.files[0].owner);
 }
 
@@ -384,7 +415,7 @@ test "compute: reports names while keeping emails as identity keys" {
         try mkNamedCommit(a, "Alex One", "one@x", "one.zig", 9),
         try mkNamedCommit(a, "Alex Two", "two@x", "two.zig", 9),
     };
-    const rep = try compute(a, std.testing.allocator, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits, .churn);
     try std.testing.expectEqual(@as(u32, 2), rep.bus_factor);
     try std.testing.expectEqualStrings("Alex One", rep.files[0].owner);
     try std.testing.expectEqualStrings("Alex Two", rep.files[1].owner);
@@ -401,7 +432,7 @@ test "compute: prefers humans over bots but preserves bot-only ownership" {
         try mkNamedCommit(a, "Alice", "alice@x", "mixed.zig", 1),
         try mkNamedCommit(a, "claude[bot]", "claude[bot]@x", "generated.zig", 100),
     };
-    const rep = try compute(a, std.testing.allocator, &commits);
+    const rep = try compute(a, std.testing.allocator, &commits, .churn);
     for (rep.files) |file| {
         if (std.mem.eql(u8, file.path, "mixed.zig")) {
             try std.testing.expectEqualStrings("Alice", file.owner);

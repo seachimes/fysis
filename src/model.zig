@@ -1,3 +1,15 @@
+pub const OwnershipWeight = enum {
+    churn,
+    changes,
+
+    pub fn description(weight: OwnershipWeight) []const u8 {
+        return switch (weight) {
+            .churn => "line churn (logarithmic)",
+            .changes => "change events (one per commit)",
+        };
+    }
+};
+
 pub const FileChange = struct {
     path: []const u8,
     added: u32,

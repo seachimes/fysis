@@ -1,18 +1,29 @@
 const std = @import("std");
 const parse = @import("parse.zig");
+const model = @import("model.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 /// Commit header: \x01<hash>\x02<author name>\x02<email>\x02<unix ts>
 const log_format = "--pretty=format:\x01%H\x02%an\x02%ae\x02%at";
 
-pub fn readLog(gpa: Allocator, io: Io, repo_path: []const u8, since: ?[]const u8) ![]u8 {
+pub fn readLog(
+    gpa: Allocator,
+    io: Io,
+    repo_path: []const u8,
+    since: ?[]const u8,
+    ownership_weight: model.OwnershipWeight,
+) ![]u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(gpa);
     // Keep non-ASCII path bytes intact. Otherwise Git's default C quoting turns
     // e.g. `nested/日本語.md` into `"nested/\343..."`, and consumers can mistake
     // the opening quote for part of the top-level directory name.
-    try argv.appendSlice(gpa, &.{ "git", "-c", "core.quotePath=false", "log", "--numstat", "--no-merges", log_format });
+    const changes_format = switch (ownership_weight) {
+        .churn => "--numstat",
+        .changes => "--name-only",
+    };
+    try argv.appendSlice(gpa, &.{ "git", "-c", "core.quotePath=false", "log", changes_format, "--no-merges", log_format });
     var since_buf: ?[]u8 = null;
     defer if (since_buf) |s| gpa.free(s);
     if (since) |s| {
@@ -105,8 +116,8 @@ test "readLog + parseLog against a real temp repo" {
     try sh.run(gpa, io, tmp, &.{ "git", "add", "." });
     try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "first" });
 
-    const raw = try readLog(arena, io, tmp, null);
-    const commits = try parse.parseLog(arena, raw);
+    const raw = try readLog(arena, io, tmp, null, .churn);
+    const commits = try parse.parseLog(arena, raw, .churn);
     try std.testing.expectEqual(@as(usize, 1), commits.len);
     try std.testing.expectEqualStrings("t@example.com", commits[0].author_email);
     try std.testing.expectEqual(@as(usize, 1), commits[0].changes.len);
@@ -140,8 +151,8 @@ test "readLog + parseLog against a real temp repo" {
     try sh.run(gpa, io, tmp, &.{ "git", "add", "." });
     try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "non-ascii path" });
 
-    const unicode_raw = try readLog(arena, io, tmp, null);
-    const unicode_commits = try parse.parseLog(arena, unicode_raw);
+    const unicode_raw = try readLog(arena, io, tmp, null, .churn);
+    const unicode_commits = try parse.parseLog(arena, unicode_raw, .churn);
     try std.testing.expectEqualStrings("nested/日本語.md", unicode_commits[0].changes[0].path);
 
     const unicode_files_raw = try listFiles(arena, io, tmp);
@@ -151,4 +162,18 @@ test "readLog + parseLog against a real temp repo" {
         if (std.mem.eql(u8, path, "nested/日本語.md")) found_unicode_path = true;
     }
     try std.testing.expect(found_unicode_path);
+
+    const changes_raw = try readLog(arena, io, tmp, null, .changes);
+    const changes_commits = try parse.parseLog(arena, changes_raw, .changes);
+    try std.testing.expectEqualStrings("nested/日本語.md", changes_commits[0].changes[0].path);
+    try std.testing.expectEqual(@as(u32, 0), changes_commits[0].changes[0].added);
+
+    try sh.run(gpa, io, tmp, &.{ "git", "mv", "nested/日本語.md", "nested/renamed.md" });
+    try sh.run(gpa, io, tmp, &.{ "git", "commit", "-q", "-m", "rename path" });
+    inline for (.{ model.OwnershipWeight.churn, model.OwnershipWeight.changes }) |weight| {
+        const rename_raw = try readLog(arena, io, tmp, null, weight);
+        const rename_commits = try parse.parseLog(arena, rename_raw, weight);
+        try std.testing.expectEqual(@as(usize, 1), rename_commits[0].changes.len);
+        try std.testing.expectEqualStrings("nested/renamed.md", rename_commits[0].changes[0].path);
+    }
 }
