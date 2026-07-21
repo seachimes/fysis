@@ -11,7 +11,7 @@ const report = @import("report.zig");
 const filter = @import("filter.zig");
 const progress = @import("progress.zig");
 
-const version = "0.4.0";
+const version = "0.4.1";
 
 const Format = enum {
     text,

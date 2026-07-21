@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.4.0`.
+`FYSIS_VERSION=0.4.1`.
 
 ### From source
 
@@ -111,8 +111,7 @@ so consumers can detect truncation without guessing.
 - Author identity is keyed by exact author email, but reports display the git
   author name. One person using several addresses is counted several times;
   different people with the same name may look identical in output.
-- Paths with non-ASCII characters are shown as git's C-quoted form unless
-  `core.quotepath=false` is set in git config.
+- Paths containing tabs or newlines may be shown in Git's C-quoted form.
 - Rename tracking applies from the rename commit onward; history under the
   old path stays attributed to the old path.
 - Binary files and files larger than 4 MB are excluded from the structure
