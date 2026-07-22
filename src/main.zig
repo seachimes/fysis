@@ -13,8 +13,9 @@ const report = @import("report.zig");
 const filter = @import("filter.zig");
 const progress = @import("progress.zig");
 const profiling = @import("profile.zig");
+const update = @import("update.zig");
 
-const version = "0.5.1";
+const version = "0.6.0";
 
 const Format = enum {
     text,
@@ -39,6 +40,7 @@ const Format = enum {
 
 const usage =
     \\usage: fysis [repo_path] [options]
+    \\       fysis update
     \\
     \\Extracts decision-grade insight from a git repository:
     \\risk ranking, hotspots, knowledge silos / bus factor,
@@ -109,11 +111,51 @@ fn parseOwnershipWeight(value: []const u8) ?model.OwnershipWeight {
     return null;
 }
 
+fn runUpdate(init: std.process.Init) !void {
+    update.run(init, version) catch |err| switch (err) {
+        error.UnmanagedInstall => std.process.fatal(
+            "self-update is only available for standalone installs; use your package manager or reinstall with install.sh",
+            .{},
+        ),
+        error.UnsupportedPlatform => std.process.fatal("self-update is not supported on this platform", .{}),
+        error.NoReleaseAsset => std.process.fatal("the latest release has no binary for this platform", .{}),
+        error.ChecksumMismatch => std.process.fatal("downloaded binary failed SHA-256 verification", .{}),
+        error.InvalidBinary => std.process.fatal("downloaded binary failed version validation; the installed binary was not changed", .{}),
+        error.InvalidRelease => std.process.fatal("GitHub returned invalid release metadata", .{}),
+        error.ResponseTooLarge => std.process.fatal("update response exceeded the safety limit", .{}),
+        error.HttpStatus => std.process.fatal("GitHub returned an unsuccessful response", .{}),
+        else => |e| std.process.fatal("update failed: {s}", .{@errorName(e)}),
+    };
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var arena_state = std.heap.ArenaAllocator.init(init.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+
+    var command_it = try init.minimal.args.iterateAllocator(arena);
+    defer command_it.deinit();
+    _ = command_it.next();
+    if (command_it.next()) |command| {
+        if (std.mem.eql(u8, command, "update")) {
+            if (command_it.next()) |arg| {
+                if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
+                    if (command_it.next()) |extra| {
+                        std.process.fatal("fysis update does not accept '{s}'", .{extra});
+                    }
+                    var buffer: [128]u8 = undefined;
+                    var stdout = std.Io.File.stdout().writer(init.io, &buffer);
+                    try stdout.interface.writeAll("usage: fysis update\n");
+                    try stdout.interface.flush();
+                    return;
+                }
+                std.process.fatal("fysis update does not accept '{s}'", .{arg});
+            }
+            try runUpdate(init);
+            return;
+        }
+    }
 
     var repo_path: []const u8 = ".";
     var since: ?[]const u8 = null;
@@ -317,6 +359,7 @@ test {
     _ = @import("identity.zig");
     _ = @import("progress.zig");
     _ = @import("profile.zig");
+    _ = @import("update.zig");
 }
 
 test "Format.parse accepts documented formats and alias" {

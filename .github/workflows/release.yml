@@ -27,10 +27,12 @@ jobs:
           for target in x86_64-linux-musl aarch64-linux-musl x86_64-macos-none aarch64-macos-none; do
             zig build -Doptimize=ReleaseSafe -Dtarget="$target"
             short=$(printf '%s' "$target" | sed 's/-musl$//; s/-none$//')
+            cp zig-out/bin/fysis "dist/fysis-$short"
+            chmod 755 "dist/fysis-$short"
             tar -C zig-out/bin -czf "dist/fysis-$short.tar.gz" fysis
             rm -rf zig-out
           done
-          (cd dist && sha256sum *.tar.gz > checksums.txt)
+          (cd dist && sha256sum fysis-* > checksums.txt)
 
       - name: Create GitHub release
         env:

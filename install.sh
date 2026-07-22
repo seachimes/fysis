@@ -42,6 +42,8 @@ sha256_verify() {
 }
 
 main() {
+    bin_tmp=""
+    receipt_tmp=""
     os=$(uname -s)
     arch=$(uname -m)
     case "$os" in
@@ -63,7 +65,14 @@ main() {
     fi
 
     tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT INT TERM
+    cleanup() {
+        rm -rf "$tmp"
+        [ -z "$bin_tmp" ] || rm -f "$bin_tmp"
+        [ -z "$receipt_tmp" ] || rm -f "$receipt_tmp"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     say "downloading $asset ..."
     download "$release_url/$asset" "$tmp/$asset"
@@ -78,9 +87,18 @@ main() {
     [ -f "$tmp/$BIN" ] || err "archive did not contain the $BIN binary"
 
     mkdir -p "$INSTALL_DIR"
-    cp "$tmp/$BIN" "$INSTALL_DIR/$BIN.tmp"
-    chmod 755 "$INSTALL_DIR/$BIN.tmp"
-    mv "$INSTALL_DIR/$BIN.tmp" "$INSTALL_DIR/$BIN"
+    bin_tmp=$(mktemp "$INSTALL_DIR/.$BIN.tmp.XXXXXX") || err "cannot create install file"
+    receipt_tmp=$(mktemp "$INSTALL_DIR/.$BIN-receipt.tmp.XXXXXX") || err "cannot create receipt file"
+    cp "$tmp/$BIN" "$bin_tmp"
+    chmod 755 "$bin_tmp"
+    "$bin_tmp" --version >/dev/null 2>&1 || err "downloaded binary did not run"
+    mv "$bin_tmp" "$INSTALL_DIR/$BIN"
+    bin_tmp=""
+
+    printf '%s\n' "fysis-standalone-v1" >"$receipt_tmp"
+    chmod 644 "$receipt_tmp"
+    mv "$receipt_tmp" "$INSTALL_DIR/.fysis-install-receipt"
+    receipt_tmp=""
 
     say "installed $("$INSTALL_DIR/$BIN" --version) to $INSTALL_DIR/$BIN"
     case ":$PATH:" in
