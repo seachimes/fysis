@@ -24,7 +24,7 @@ means for risk.
 
 Downloads the latest release binary (checksum-verified) into `~/.local/bin`.
 Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
-`FYSIS_VERSION=0.5.1`.
+`FYSIS_VERSION=0.6.0`.
 
 ### From source
 
@@ -32,6 +32,16 @@ Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
     cp zig-out/bin/fysis ~/.local/bin/   # or anywhere on PATH
 
 Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
+
+### Update
+
+    fysis update
+
+Self-update is available for copies installed by the script above. It downloads
+the matching binary from the latest stable GitHub Release, verifies its
+published SHA-256 digest and version, then replaces the current executable
+atomically. Package-manager and source installations must be updated by their
+original installation method.
 
 ## Usage
 
@@ -50,6 +60,9 @@ without `/` matches a file or directory name at any depth (`-x .claude`,
 `repo_path` may be any directory inside a repository; analysis always runs
 against the repository toplevel. During development, `zig build run -- <args>`
 works too.
+
+`update` is a command name. To analyze a repository directory with that name,
+pass an explicit path such as `fysis ./update`.
 
 Interactive terminals show elapsed analysis time on stderr. The status is
 automatically hidden for pipes and CI, and can be disabled with `-q/--quiet`.
