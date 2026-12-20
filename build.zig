@@ -14,7 +14,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
-    if (b.args) |args| run_cmd.addArgs(args);
+    run_cmd.addPassthruArgs();
     b.step("run", "Run fysis").dependOn(&run_cmd.step);
 
     const tests = b.addTest(.{ .root_module = mod });
