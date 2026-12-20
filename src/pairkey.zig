@@ -28,7 +28,7 @@ pub fn bumpOrdered(alloc: Allocator, map: *std.StringHashMap(u32), first: []cons
         buf[first.len] = separator;
         @memcpy(buf[first.len + 1 ..][0..second.len], second);
         break :blk buf[0..total];
-    } else try std.fmt.allocPrint(alloc, "{s}\x00{s}", .{ first, second });
+    } else try alloc.print("{s}\x00{s}", .{ first, second });
 
     if (map.getPtr(key)) |v| {
         v.* += 1;
@@ -39,7 +39,7 @@ pub fn bumpOrdered(alloc: Allocator, map: *std.StringHashMap(u32), first: []cons
 }
 
 pub fn split(key: []const u8) Pair {
-    const i = std.mem.indexOfScalar(u8, key, separator).?;
+    const i = std.mem.findScalar(u8, key, separator).?;
     return .{ .a = key[0..i], .b = key[i + 1 ..] };
 }
 

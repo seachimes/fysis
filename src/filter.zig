@@ -54,7 +54,7 @@ pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
 /// Match patterns without `/` against each path component and other patterns against the full path.
 pub fn isExcluded(patterns: []const []const u8, path: []const u8) bool {
     for (patterns) |pat| {
-        if (std.mem.indexOfScalar(u8, pat, '/') != null) {
+        if (std.mem.findScalar(u8, pat, '/') != null) {
             if (matchGlob(pat, path)) return true;
             continue;
         }

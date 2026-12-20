@@ -34,7 +34,7 @@ pub fn assess(alloc: Allocator, files: []const FileInfo, tracked_files: usize) !
             if (char == '/') depth += 1;
         }
         max_depth = @max(max_depth, depth);
-        const basename = if (std.mem.lastIndexOfScalar(u8, file.path, '/')) |index|
+        const basename = if (std.mem.findScalarLast(u8, file.path, '/')) |index|
             file.path[index + 1 ..]
         else
             file.path;

@@ -9,10 +9,10 @@ const Allocator = std.mem.Allocator;
 ///   "src/{old => }/f.zig"    -> "src/f.zig"
 /// Return non-rename paths as the original slice without allocating.
 pub fn normalizeRename(alloc: Allocator, path: []const u8) ![]const u8 {
-    if (std.mem.indexOfScalar(u8, path, '{')) |open| {
-        const close = std.mem.indexOfScalarPos(u8, path, open, '}') orelse return path;
+    if (std.mem.findScalar(u8, path, '{')) |open| {
+        const close = std.mem.findScalarPos(u8, path, open, '}') orelse return path;
         const inner = path[open + 1 .. close];
-        const arrow = std.mem.indexOf(u8, inner, " => ") orelse return path;
+        const arrow = std.mem.find(u8, inner, " => ") orelse return path;
         const new_part = inner[arrow + 4 ..];
         const prefix = path[0..open];
         const suffix = path[close + 1 ..];
@@ -23,13 +23,13 @@ pub fn normalizeRename(alloc: Allocator, path: []const u8) ![]const u8 {
         try out.appendSlice(alloc, suffix);
         var result: []u8 = try out.toOwnedSlice(alloc);
         // An empty new_part produces "src//f.zig", so collapse the doubled slash.
-        if (std.mem.indexOf(u8, result, "//")) |i| {
-            std.mem.copyForwards(u8, result[i..], result[i + 1 ..]);
+        if (std.mem.find(u8, result, "//")) |i| {
+            @memmove(result[i .. result.len - 1], result[i + 1 ..]);
             result = result[0 .. result.len - 1];
         }
         return result;
     }
-    if (std.mem.indexOf(u8, path, " => ")) |arrow| {
+    if (std.mem.find(u8, path, " => ")) |arrow| {
         return path[arrow + 4 ..];
     }
     return path;

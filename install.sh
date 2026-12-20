@@ -49,12 +49,12 @@ main() {
     case "$os" in
         Linux) os=linux ;;
         Darwin) os=macos ;;
-        *) err "unsupported OS: $os (build from source: zig build -Doptimize=ReleaseSafe)" ;;
+        *) err "unsupported OS: $os (build from source: zig build -Doptimize=safe)" ;;
     esac
     case "$arch" in
         x86_64 | amd64) arch=x86_64 ;;
         aarch64 | arm64) arch=aarch64 ;;
-        *) err "unsupported architecture: $arch (build from source: zig build -Doptimize=ReleaseSafe)" ;;
+        *) err "unsupported architecture: $arch (build from source: zig build -Doptimize=safe)" ;;
     esac
 
     asset="$BIN-$arch-$os.tar.gz"

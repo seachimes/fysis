@@ -27,7 +27,7 @@ pub fn readLog(
     var since_buf: ?[]u8 = null;
     defer if (since_buf) |s| gpa.free(s);
     if (since) |s| {
-        since_buf = try std.fmt.allocPrint(gpa, "--since={s}", .{s});
+        since_buf = try gpa.print("--since={s}", .{s});
         try argv.append(gpa, since_buf.?);
     }
     return runGit(gpa, io, repo_path, argv.items);

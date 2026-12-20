@@ -7,7 +7,7 @@ fn endsWithIgnoreCase(value: []const u8, suffix: []const u8) bool {
 
 pub fn isBot(name: []const u8, email: []const u8) bool {
     if (endsWithIgnoreCase(name, "[bot]")) return true;
-    const local = if (std.mem.indexOfScalar(u8, email, '@')) |i| email[0..i] else email;
+    const local = if (std.mem.findScalar(u8, email, '@')) |i| email[0..i] else email;
     return endsWithIgnoreCase(local, "[bot]");
 }
 

@@ -15,7 +15,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Run tests
         run: zig build test
@@ -25,7 +25,7 @@ jobs:
           set -eu
           mkdir -p dist
           for target in x86_64-linux-musl aarch64-linux-musl x86_64-macos-none aarch64-macos-none; do
-            zig build -Doptimize=ReleaseSafe -Dtarget="$target"
+            zig build -Doptimize=safe -Dtarget="$target"
             short=$(printf '%s' "$target" | sed 's/-musl$//; s/-none$//')
             cp zig-out/bin/fysis "dist/fysis-$short"
             chmod 755 "dist/fysis-$short"

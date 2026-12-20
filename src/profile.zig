@@ -94,9 +94,9 @@ test "profile writes phase timings and input counts" {
             .workers_used = 2,
         },
     });
-    try std.testing.expect(std.mem.indexOf(u8, output.written(), "2 commits, 3 file changes") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output.written(), "change events (one per commit)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output.written(), "scan files:") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output.written(), "1024 bytes read, 2 workers") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output.written(), "total analysis:") != null);
+    try std.testing.expect(std.mem.find(u8, output.written(), "2 commits, 3 file changes") != null);
+    try std.testing.expect(std.mem.find(u8, output.written(), "change events (one per commit)") != null);
+    try std.testing.expect(std.mem.find(u8, output.written(), "scan files:") != null);
+    try std.testing.expect(std.mem.find(u8, output.written(), "1024 bytes read, 2 workers") != null);
+    try std.testing.expect(std.mem.find(u8, output.written(), "total analysis:") != null);
 }

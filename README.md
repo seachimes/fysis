@@ -28,10 +28,10 @@ Override the destination with `FYSIS_INSTALL_DIR`, pin a version with
 
 ### From source
 
-    zig build -Doptimize=ReleaseSafe
+    zig build -Doptimize=safe
     cp zig-out/bin/fysis ~/.local/bin/   # or anywhere on PATH
 
-Requires Zig 0.16.0 to build. The `git` CLI is required at runtime.
+Requires Zig 0.17.1 to build. The `git` CLI is required at runtime.
 
 ### Update
 

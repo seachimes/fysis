@@ -69,11 +69,11 @@ const usage =
 ;
 
 fn defaultOutputPath(alloc: std.mem.Allocator, directory: []const u8, repo_path: []const u8, format: Format) ![]const u8 {
-    const filename = try std.fmt.allocPrint(alloc, "{s}-fysis-report.{s}", .{
-        std.fs.path.basename(repo_path), format.extension(),
+    const filename = try alloc.print("{s}-fysis-report.{s}", .{
+        std.Io.Dir.path.basename(repo_path), format.extension(),
     });
     defer alloc.free(filename);
-    return std.fs.path.join(alloc, &.{ directory, filename });
+    return std.Io.Dir.path.join(alloc, &.{ directory, filename });
 }
 
 fn resolveOutputPath(
