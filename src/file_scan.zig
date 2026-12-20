@@ -84,10 +84,8 @@ fn scanFile(io: std.Io, dir: std.Io.Dir, path: []const u8) std.Io.Cancelable!Out
     const probe_len = (try readChunk(&reader, &probe)) orelse return .{ .unreadable = 0 };
     if (probe_len > 0) {
         total_bytes = probe_len;
-        if (std.mem.indexOfScalar(u8, probe[0..probe_len], 0) != null) return .{ .binary = total_bytes };
-        for (probe[0..probe_len]) |byte| {
-            if (byte == '\n') lines += 1;
-        }
+        if (std.mem.findScalar(u8, probe[0..probe_len], 0) != null) return .{ .binary = total_bytes };
+        lines += @intCast(std.mem.countScalar(u8, probe[0..probe_len], '\n'));
         last_byte = probe[probe_len - 1];
     }
 
@@ -97,9 +95,7 @@ fn scanFile(io: std.Io, dir: std.Io.Dir, path: []const u8) std.Io.Cancelable!Out
         total_bytes += n;
         // The file may grow after stat.
         if (total_bytes >= max_file_bytes) return .{ .oversized = total_bytes };
-        for (buffer[0..n]) |byte| {
-            if (byte == '\n') lines += 1;
-        }
+        lines += @intCast(std.mem.countScalar(u8, buffer[0..n], '\n'));
         last_byte = buffer[n - 1];
     }
     if (total_bytes > 0 and last_byte != '\n') lines += 1;
@@ -262,8 +258,8 @@ test "scan preserves input order across workers" {
 
     var paths: std.ArrayList([]const u8) = .empty;
     for (0..9) |index| {
-        const path = try std.fmt.allocPrint(arena, "file-{d}.txt", .{index});
-        const full_path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ tmp, path });
+        const path = try arena.print("file-{d}.txt", .{index});
+        const full_path = try arena.print("{s}/{s}", .{ tmp, path });
         try cwd.writeFile(io, .{ .sub_path = full_path, .data = "line\n" });
         try paths.append(arena, path);
     }
@@ -278,7 +274,7 @@ test "scan preserves input order across workers" {
 }
 
 test "scan follows regular links and skips non-regular targets" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest;
 
     const gpa = std.testing.allocator;
     var arena_state = std.heap.ArenaAllocator.init(gpa);

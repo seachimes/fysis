@@ -61,17 +61,17 @@ const Release = struct {
 };
 
 fn platformAssetName(buffer: *[64]u8) error{UnsupportedPlatform}![]const u8 {
-    const arch = switch (builtin.cpu.arch) {
+    const arch = switch (builtin.target.cpu.arch) {
         .x86_64 => "x86_64",
         .aarch64 => "aarch64",
         else => return error.UnsupportedPlatform,
     };
-    const os = switch (builtin.os.tag) {
+    const os = switch (builtin.target.os.tag) {
         .linux => "linux",
         .macos => "macos",
         else => return error.UnsupportedPlatform,
     };
-    return std.fmt.bufPrint(buffer, "fysis-{s}-{s}", .{ arch, os }) catch unreachable;
+    return std.mem.print(buffer, "fysis-{s}-{s}", .{ arch, os }) catch unreachable;
 }
 
 fn parseDigest(value: []const u8) ![32]u8 {
@@ -164,13 +164,13 @@ fn install(
     try std.Io.randomSecure(io, &random);
     const suffix = std.fmt.bytesToHex(random, .lower);
     var name_buffer: [64]u8 = undefined;
-    const temp_name = try std.fmt.bufPrint(&name_buffer, ".fysis-update-{s}", .{suffix});
+    const temp_name = try std.mem.print(&name_buffer, ".fysis-update-{s}", .{suffix});
 
-    const private_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
+    const private_permissions: std.Io.File.Permissions = if (builtin.target.os.tag == .windows)
         .default_file
     else
         .fromMode(0o600);
-    const executable_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
+    const executable_permissions: std.Io.File.Permissions = if (builtin.target.os.tag == .windows)
         .executable_file
     else
         .fromMode(0o755);
@@ -187,7 +187,7 @@ fn install(
     staged.close(io);
     staged_open = false;
 
-    const staged_path = try std.fs.path.join(allocator, &.{ dir_path, temp_name });
+    const staged_path = try std.Io.Dir.path.join(allocator, &.{ dir_path, temp_name });
     defer allocator.free(staged_path);
     const result = try std.process.run(allocator, io, .{
         .argv = &.{ staged_path, "--version" },
@@ -196,7 +196,7 @@ fn install(
     });
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
-    const expected = try std.fmt.allocPrint(allocator, "fysis {s}", .{tag[1..]});
+    const expected = try allocator.print("fysis {s}", .{tag[1..]});
     defer allocator.free(expected);
     if (result.term != .exited or result.term.exited != 0 or
         !std.mem.eql(u8, std.mem.trim(u8, result.stdout, " \r\n\t"), expected))
@@ -210,8 +210,8 @@ pub fn run(init: std.process.Init, current: []const u8) !void {
     const io = init.io;
     const executable = try std.process.executablePathAlloc(io, init.gpa);
     defer init.gpa.free(executable);
-    const dir_path = std.fs.path.dirname(executable) orelse return error.UnmanagedInstall;
-    const target_name = std.fs.path.basename(executable);
+    const dir_path = std.Io.Dir.path.dirname(executable) orelse return error.UnmanagedInstall;
+    const target_name = std.Io.Dir.path.basename(executable);
     var dir = try std.Io.Dir.openDirAbsolute(io, dir_path, .{});
     defer dir.close(io);
     var receipt = try validateReceipt(io, dir);
@@ -280,11 +280,11 @@ test "release parser rejects assets without a digest" {
 }
 
 test "install validates before replacing the current binary" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path_len = try tmp.dir.realPath(io, &path_buffer);
     const dir_path = path_buffer[0..path_len];
     const old = "old binary\n";
@@ -300,11 +300,11 @@ test "install validates before replacing the current binary" {
 }
 
 test "install preserves the current binary when validation fails" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    if (builtin.target.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const path_len = try tmp.dir.realPath(io, &path_buffer);
     const dir_path = path_buffer[0..path_len];
     const old = "old binary\n";

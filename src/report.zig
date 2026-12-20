@@ -404,20 +404,20 @@ test "renderText: all sections present" {
     try renderText(&aw.writer, sampleInsight(), 10);
     const out = aw.written();
 
-    try std.testing.expect(std.mem.indexOf(u8, out, "Repository Insight") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "Ownership weighting: changed lines (logarithmic)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "## Relative Risk Priority") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "ownership concentration") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "Bus factor: 2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "solo.zig") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "## Coupling") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "## Structure") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "AI readability") == null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "80% of 15 commits") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "alice@x") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Repository Insight") != null);
+    try std.testing.expect(std.mem.find(u8, out, "History scope: current tracked files only") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Ownership weighting: changed lines (logarithmic)") != null);
+    try std.testing.expect(std.mem.find(u8, out, "## Relative Risk Priority") != null);
+    try std.testing.expect(std.mem.find(u8, out, "ownership concentration") != null);
+    try std.testing.expect(std.mem.find(u8, out, "hot.zig") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Bus factor: 2") != null);
+    try std.testing.expect(std.mem.find(u8, out, "solo.zig") != null);
+    try std.testing.expect(std.mem.find(u8, out, "## Coupling") != null);
+    try std.testing.expect(std.mem.find(u8, out, "## Structure") != null);
+    try std.testing.expect(std.mem.find(u8, out, "AI readability") == null);
+    try std.testing.expect(std.mem.find(u8, out, "## Team") != null);
+    try std.testing.expect(std.mem.find(u8, out, "80% of 15 commits") != null);
+    try std.testing.expect(std.mem.find(u8, out, "alice@x") != null);
 }
 
 test "renderJson: valid json with expected keys" {
@@ -426,16 +426,16 @@ test "renderJson: valid json with expected keys" {
 
     try renderJson(&aw.writer, sampleInsight(), 10);
     const out = aw.written();
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"row_limit\":10") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":true") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"history_scope\":\"current_files\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"ownership_weight\":\"lines\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"knowledge_silos\":1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor\":2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":[") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"included_tracked_files\":12") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"risks\":") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"row_limit\":10") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"complete\":true") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"history_scope\":\"current_files\"") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"ownership_weight\":\"lines\"") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"knowledge_silos\":1") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"bus_factor_authors\":2") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"bus_factor\":2") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"bus_factor_authors\":[") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"included_tracked_files\":12") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"risks\":") != null);
 }
 
 test "renderJson: limit truncates arrays and reports totals" {
@@ -444,11 +444,11 @@ test "renderJson: limit truncates arrays and reports totals" {
 
     try renderJson(&aw.writer, sampleInsight(), 0);
     const out = aw.written();
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"complete\":false") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"hotspots\":1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"hotspots\":[]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "\"bus_factor_authors\":[]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") == null);
+    try std.testing.expect(std.mem.find(u8, out, "\"complete\":false") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"hotspots\":1") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"hotspots\":[]") != null);
+    try std.testing.expect(std.mem.find(u8, out, "\"bus_factor_authors\":[]") != null);
+    try std.testing.expect(std.mem.find(u8, out, "hot.zig") == null);
 }
 
 test "renderMarkdown: tables and cells are valid markdown" {
@@ -461,12 +461,12 @@ test "renderMarkdown: tables and cells are valid markdown" {
     insight.ownership.weight = .changes;
     try renderMarkdown(&aw.writer, insight, 10);
     const out = aw.written();
-    try std.testing.expect(std.mem.indexOf(u8, out, "# Repository Insight") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "| Score | File | Owner |") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "sample\\|repo") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "History scope: current tracked files only") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "Ownership weighting: change events (one per commit)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "## Team") != null);
+    try std.testing.expect(std.mem.find(u8, out, "# Repository Insight") != null);
+    try std.testing.expect(std.mem.find(u8, out, "| Score | File | Owner |") != null);
+    try std.testing.expect(std.mem.find(u8, out, "sample\\|repo") != null);
+    try std.testing.expect(std.mem.find(u8, out, "History scope: current tracked files only") != null);
+    try std.testing.expect(std.mem.find(u8, out, "Ownership weighting: change events (one per commit)") != null);
+    try std.testing.expect(std.mem.find(u8, out, "## Team") != null);
 }
 
 test "renderText: top limits every variable-length section" {
@@ -475,8 +475,8 @@ test "renderText: top limits every variable-length section" {
 
     try renderText(&aw.writer, sampleInsight(), 0);
     const out = aw.written();
-    try std.testing.expect(std.mem.indexOf(u8, out, "hot.zig") == null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "solo.zig") == null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "api.zig") == null);
-    try std.testing.expect(std.mem.indexOf(u8, out, "src/") == null);
+    try std.testing.expect(std.mem.find(u8, out, "hot.zig") == null);
+    try std.testing.expect(std.mem.find(u8, out, "solo.zig") == null);
+    try std.testing.expect(std.mem.find(u8, out, "api.zig") == null);
+    try std.testing.expect(std.mem.find(u8, out, "src/") == null);
 }

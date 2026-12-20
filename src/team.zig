@@ -28,7 +28,7 @@ pub const TeamReport = struct {
 };
 
 fn topDir(path: []const u8) []const u8 {
-    if (std.mem.indexOfScalar(u8, path, '/')) |i| return path[0..i];
+    if (std.mem.findScalar(u8, path, '/')) |i| return path[0..i];
     return "(root)";
 }
 

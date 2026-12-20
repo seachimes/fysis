@@ -121,7 +121,7 @@ test "compute: bulk commits are ignored" {
     var big_paths: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (i < 40) : (i += 1) {
-        try big_paths.append(a, try std.fmt.allocPrint(a, "f{d}.zig", .{i}));
+        try big_paths.append(a, try a.print("f{d}.zig", .{i}));
     }
     var commits: std.ArrayList(model.Commit) = .empty;
     i = 0;
