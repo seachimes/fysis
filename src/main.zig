@@ -15,7 +15,7 @@ const progress = @import("progress.zig");
 const profiling = @import("profile.zig");
 const update = @import("update.zig");
 
-const version = "0.6.0";
+const version = "0.6.1";
 
 const Format = enum {
     text,
